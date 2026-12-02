@@ -9,6 +9,7 @@ import {
   normalizeProvinceCode,
   stripProvinceCodeFromInput,
   formatFullProvincialPlate,
+  getProvincePlateChipClasses,
 } from '../components/ProvincialPlate.js';
 import {
   Settings,
@@ -179,19 +180,18 @@ export function SettingsScreen() {
   };
 
   return (
-    <div className={`pb-28 pt-2 px-3 max-w-[420px] mx-auto space-y-3 ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>
+    <div className={`pb-28 pt-2 px-3.5 max-w-[440px] mx-auto space-y-3 ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>
       {/* 1. Header Card - Compact */}
-      <div className="glass-card rounded-[28px] px-5 py-4 crimson-card-shadow relative overflow-hidden">
-        {/* Top Dark Capsule Pill */}
-        <div className="flex items-center justify-between mb-2">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0D1829] text-white rounded-full text-[9px] font-black uppercase tracking-widest shadow-sm">
-            <span>APP & VEHICLE PREFERENCES</span>
-          </div>
+      <div className="glass-card rounded-2xl px-5 py-4 relative overflow-hidden">
+        <div className="flex items-center justify-between mb-1.5">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#941329]">
+            App &amp; Vehicle Preferences
+          </p>
 
           <button
             onClick={() => setActiveTab('home')}
-            className={`text-xs font-bold flex items-center gap-1 transition-colors ${
-              theme === 'dark' ? 'text-white/60 hover:text-white' : 'text-gray-400 hover:text-gray-900'
+            className={`text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+              theme === 'dark' ? 'text-white/60 hover:text-white' : 'text-gray-500 hover:text-gray-900'
             }`}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -208,21 +208,21 @@ export function SettingsScreen() {
               Settings
             </h1>
             <p className="text-[11px] text-gray-500 font-medium">
-              Default number plate & app preferences
+              Default number plate &amp; app preferences
             </p>
           </div>
         </div>
 
         {/* Global Notifications */}
         {successMessage && (
-          <div className="mt-3 p-3 bg-emerald-50 text-emerald-800 rounded-2xl text-xs flex items-center gap-2 border border-emerald-100 animate-in fade-in">
+          <div className="mt-3 p-3 bg-emerald-50 text-emerald-800 rounded-xl text-xs flex items-center gap-2 border border-emerald-100 animate-in fade-in">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
             <span className="font-medium">{successMessage}</span>
           </div>
         )}
 
         {errorMessage && (
-          <div className="mt-3 p-3 bg-red-50 text-red-700 rounded-2xl text-xs flex items-center gap-2 border border-red-100 animate-in fade-in">
+          <div className="mt-3 p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-100 animate-in fade-in">
             <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
             <span className="font-medium">{errorMessage}</span>
           </div>
@@ -230,7 +230,7 @@ export function SettingsScreen() {
       </div>
 
       {/* 2. Primary Feature: DEFAULT NUMBER PLATE SETTINGS */}
-      <div className="glass-card rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
+      <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">
@@ -328,7 +328,7 @@ export function SettingsScreen() {
               value={provinceSearchQuery}
               onChange={(e) => setProvinceSearchQuery(e.target.value)}
               placeholder="Search by province name (e.g. Gauteng, Western Cape) or code (GP, WC)..."
-              className="w-full pl-9 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/30 focus:border-[#B81D39] transition-all"
+              className="w-full pl-9 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329] transition-all"
             />
             {provinceSearchQuery && (
               <button
@@ -370,7 +370,9 @@ export function SettingsScreen() {
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="w-7 h-7 rounded-lg bg-gray-950 text-white font-mono font-black text-xs flex items-center justify-center shrink-0">
+                      <span
+                        className={`w-8 h-6 rounded-[4px] border-2 font-['Oswald',sans-serif] font-semibold text-xs tracking-wider flex items-center justify-center shrink-0 uppercase ${getProvincePlateChipClasses(prov.code)}`}
+                      >
                         {prov.code}
                       </span>
                       <div className="min-w-0">
@@ -416,7 +418,7 @@ export function SettingsScreen() {
             type="button"
             onClick={handleSaveDefaultPlate}
             disabled={isSavingPlate || !plateInput.trim()}
-            className="flex-1 py-3 px-4 bg-[#B81D39] hover:bg-[#9E142C] disabled:bg-gray-300 text-white font-bold text-xs rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+            className="flex-1 py-3.5 px-4 bg-[#941329] hover:bg-[#7A0F21] disabled:bg-gray-300 text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
           >
             {isSavingPlate ? (
               <RefreshCw className="w-4 h-4 animate-spin" />
@@ -431,7 +433,7 @@ export function SettingsScreen() {
               type="button"
               onClick={handleClearDefaultPlate}
               disabled={isSavingPlate}
-              className="py-3 px-3.5 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-2xl text-xs font-bold transition-colors cursor-pointer"
+              className="py-3 px-4 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-full text-xs font-bold transition-colors cursor-pointer"
               title="Clear default"
             >
               <Trash2 className="w-4 h-4" />
@@ -441,7 +443,7 @@ export function SettingsScreen() {
       </div>
 
       {/* 2b. ALL 9 PROVINCIAL LICENCE PLATES SHOWCASE */}
-      <div className="bg-white rounded-[30px] p-5 crimson-card-shadow relative overflow-hidden">
+      <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">
@@ -497,7 +499,7 @@ export function SettingsScreen() {
       </div>
 
       {/* 3. NOTIFICATION & SMS SETTINGS */}
-      <div className="glass-card rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
+      <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
         <div className="flex items-center gap-2 mb-2">
           <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">
             <Bell className="w-4 h-4" />
@@ -538,7 +540,7 @@ export function SettingsScreen() {
 
       {/* 4. ACCOUNT SWITCHER (Exclusively for Demo Accounts) or ACCOUNT SESSION (For Real Users) */}
       {isDemoAccount ? (
-        <div className="glass-card rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
+        <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">
@@ -623,7 +625,7 @@ export function SettingsScreen() {
           </div>
         </div>
       ) : (
-        <div className="glass-card rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
+        <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">
@@ -689,7 +691,7 @@ export function SettingsScreen() {
               <button
                 type="button"
                 onClick={() => setIsAuthModalOpen(true)}
-                className="w-full py-3 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                className="w-full py-3 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-full flex items-center justify-center gap-2 cursor-pointer"
               >
                 <UserIcon className="w-4 h-4" />
                 <span>Sign In / Register</span>
@@ -700,7 +702,7 @@ export function SettingsScreen() {
       )}
 
       {/* 5. DATABASE PERSISTENCE & SYSTEM SECURITY */}
-      <div className="glass-card rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
+      <div className="glass-card rounded-2xl p-5 relative overflow-hidden">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-red-100 text-[#941329] flex items-center justify-center">

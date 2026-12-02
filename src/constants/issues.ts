@@ -4,7 +4,7 @@ export interface CategoryMeta {
   id: ReportCategory;
   title: string;
   subtitle: string;
-  iconName: 'car' | 'steering-wheel' | 'road-line';
+  iconName: 'car' | 'steering-wheel' | 'road-line' | 'siren';
   issues: IssueOption[];
 }
 
@@ -135,6 +135,49 @@ export const CATEGORIES: CategoryMeta[] = [
         code: 'other_road_violation',
         title: 'Other road-use or parking offence',
         description: 'Another traffic or parking issue not listed above.',
+      },
+    ],
+  },
+  {
+    id: 'emergency',
+    title: 'Emergency SOS',
+    subtitle: 'Urgent roadside danger or crash',
+    iconName: 'siren',
+    issues: [
+      {
+        code: 'sos_crash_collision',
+        title: 'Severe crash or collision',
+        description: 'Serious vehicle collision or multi-car accident requiring urgent attention.',
+      },
+      {
+        code: 'sos_hit_and_run',
+        title: 'Hit and run incident',
+        description: 'Vehicle involved in a collision or pedestrian impact fled the scene.',
+      },
+      {
+        code: 'sos_medical_injury',
+        title: 'Medical emergency or injury',
+        description: 'Occupants or road users appear injured and need immediate medical rescue.',
+      },
+      {
+        code: 'sos_vehicle_fire',
+        title: 'Vehicle fire or fuel hazard',
+        description: 'Active flames, dense cabin smoke, or dangerous fuel leak on the road.',
+      },
+      {
+        code: 'sos_hijacking_threat',
+        title: 'Hijacking or immediate danger',
+        description: 'Suspected hijacking, forced stop, weapon threat, or violent road rage.',
+      },
+      {
+        code: 'sos_overturned_blocked',
+        title: 'Overturned vehicle / road blocked',
+        description: 'Vehicle overturned or immobilized across active lanes causing severe hazard.',
+      },
+      {
+        code: 'other_emergency',
+        title: 'Other emergency SOS',
+        description: 'Another urgent roadside emergency requiring immediate response.',
       },
     ],
   },

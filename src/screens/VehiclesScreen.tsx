@@ -17,7 +17,11 @@ import {
   Search,
 } from 'lucide-react';
 import { SA_PROVINCES, searchProvinces } from '../constants/provinces.js';
-import { ProvincialPlate, detectProvinceFromPlate } from '../components/ProvincialPlate.js';
+import {
+  ProvincialPlate,
+  detectProvinceFromPlate,
+  getProvincePlateChipClasses,
+} from '../components/ProvincialPlate.js';
 
 export function VehiclesScreen() {
   const {
@@ -125,17 +129,16 @@ export function VehiclesScreen() {
   };
 
   return (
-    <div className="pb-28 pt-3 px-3 max-w-[420px] mx-auto text-gray-900">
+    <div className="pb-28 pt-3 px-3.5 max-w-[440px] mx-auto text-gray-900">
       {/* Top Header Card */}
-      <div className="glass-card rounded-[34px] p-6 crimson-card-shadow mb-4">
-        {/* Top Dark Capsule Pill */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#0D1829] text-white rounded-full text-[9px] font-black uppercase tracking-widest mb-3 shadow-sm">
-          <span>VEHICLE FLEET & DRIVERS</span>
-        </div>
+      <div className="glass-card rounded-2xl p-5 mb-4">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-[#941329] mb-1">
+          Vehicle Fleet &amp; Drivers
+        </p>
 
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-black font-display text-gray-950">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-black font-display text-gray-950">
               Your Vehicles
             </h1>
             <p className="text-xs text-gray-500 mt-0.5">
@@ -148,7 +151,7 @@ export function VehiclesScreen() {
               setFeedback(null);
               setIsAddVehicleOpen(true);
             }}
-            className="px-3.5 py-2.5 bg-[#B81D39] hover:bg-[#9E142C] text-white text-xs font-bold rounded-2xl shadow-md shadow-red-900/20 flex items-center gap-1.5 transition-transform active:scale-95"
+            className="px-4 py-2.5 bg-[#941329] hover:bg-[#7A0F21] text-white text-xs font-bold rounded-full flex items-center gap-1.5 transition-transform active:scale-95 shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>Add Car</span>
@@ -157,9 +160,9 @@ export function VehiclesScreen() {
       </div>
 
       {vehicles.length === 0 ? (
-        <div className="glass-card rounded-[34px] p-8 text-center crimson-card-shadow mt-4">
-          <div className="w-16 h-16 rounded-3xl bg-red-50 text-[#B81D39] flex items-center justify-center mx-auto mb-3">
-            <Car className="w-8 h-8" />
+        <div className="glass-card rounded-2xl p-7 text-center mt-4">
+          <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#941329] flex items-center justify-center mx-auto mb-3">
+            <Car className="w-7 h-7" />
           </div>
           <h2 className="text-lg font-black text-gray-900 font-display">
             No vehicles registered yet
@@ -169,7 +172,7 @@ export function VehiclesScreen() {
           </p>
           <button
             onClick={() => setIsAddVehicleOpen(true)}
-            className="mt-5 px-6 py-3 bg-[#B81D39] text-white text-xs font-bold rounded-2xl hover:bg-[#9E142C] shadow-md shadow-red-900/20"
+            className="mt-5 px-6 py-3 bg-[#941329] text-white text-xs font-bold rounded-full hover:bg-[#7A0F21] cursor-pointer"
           >
             Register My Vehicle
           </button>
@@ -357,77 +360,82 @@ export function VehiclesScreen() {
 
       {/* ADD VEHICLE MODAL */}
       {isAddVehicleOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
-          <div className="pro-form-card text-gray-950 rounded-[32px] max-w-sm w-full p-6 shadow-2xl relative border border-gray-100 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsAddVehicleOpen(false)}
+        >
+          <div
+            className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setIsAddVehicleOpen(false)}
               aria-label="Close modal"
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-950 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            {/* Top Squircle Badge */}
-            <div className="pro-squircle mb-3.5">
-              <Car className="w-6 h-6 text-[#941329]" />
+            <div className="w-11 h-11 rounded-2xl bg-gray-100 border border-gray-200 text-gray-900 flex items-center justify-center mb-3.5">
+              <Car className="w-5 h-5" />
             </div>
 
             <h2 className="text-xl font-bold font-display text-gray-950 tracking-tight">
               Register a Vehicle
             </h2>
-            <p className="text-xs text-gray-600 mt-0.5">
+            <p className="text-xs text-gray-500 mt-0.5">
               Add a vehicle you drive to start receiving safety observations.
             </p>
 
             {feedback?.error && (
-              <div className="mt-3 p-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-medium">
+              <div className="mt-3 p-3 bg-red-50 text-red-700 border border-red-200 rounded-2xl text-xs">
                 {feedback.error}
               </div>
             )}
             {feedback?.message && (
-              <div className="mt-3 p-3 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-medium">
+              <div className="mt-3 p-3 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-2xl text-xs">
                 {feedback.message}
               </div>
             )}
 
-            <form onSubmit={handleRegister} className="mt-4 space-y-3">
+            <form onSubmit={handleRegister} className="mt-4 space-y-3.5">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                  <label className="block text-[11px] font-semibold text-gray-600">
                     Province Search
                   </label>
-                  <span className="text-[10px] text-gray-500 font-medium">Search required</span>
+                  <span className="text-[10px] text-gray-400 font-medium">Search required</span>
                 </div>
 
                 {/* Recessed Search Bar */}
                 <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={provinceSearch}
                     onChange={(e) => setProvinceSearch(e.target.value)}
-                    placeholder="Search by province name (e.g. Gauteng, Western Cape) or code (GP, WC)..."
-                    className="w-full pl-8 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                    placeholder="Search province name or code (GP, WC)..."
+                    className="w-full pl-10 pr-9 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 focus:border-gray-400"
                   />
                   {provinceSearch && (
                     <button
                       type="button"
                       onClick={() => setProvinceSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-900 cursor-pointer"
                       title="Clear search"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
 
                 {/* Search Engine Results: Only shown when searching */}
                 {provinceSearch.trim() ? (
-                  <div className="space-y-1 max-h-40 overflow-y-auto mb-2 pr-0.5 animate-in fade-in">
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto mb-2 pr-0.5 animate-in fade-in">
                     {searchProvinces(provinceSearch).length === 0 ? (
-                      <div className="p-3 bg-gray-50 rounded-xl border border-dashed border-gray-300 text-center text-[11px] text-gray-500">
-                        No provinces match "{provinceSearch}". Try searching by province name (e.g. Gauteng, Western Cape) or code (GP, WC).
+                      <div className="p-3 bg-gray-50 rounded-2xl border border-dashed border-gray-300 text-center text-xs text-gray-500">
+                        No provinces match "{provinceSearch}". Try province name or code.
                       </div>
                     ) : (
                       searchProvinces(provinceSearch).map((prov) => (
@@ -438,14 +446,16 @@ export function VehiclesScreen() {
                             setProvinceCode(prov.code);
                             setProvinceSearch('');
                           }}
-                          className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between text-xs transition-colors cursor-pointer gap-2 ${
+                          className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between text-xs transition-colors cursor-pointer gap-2 ${
                             provinceCode === prov.code
-                              ? 'border-[#941329] bg-rose-50/70 text-gray-950 ring-1 ring-[#941329]/20'
-                              : 'border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-800'
+                              ? 'border-gray-950 bg-gray-100 text-gray-950'
+                              : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-800'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-6 h-6 rounded-md bg-white border border-gray-200 text-[#941329] font-mono font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs">
+                            <span
+                              className={`w-8 h-6 rounded-[4px] border-2 font-['Oswald',sans-serif] font-semibold text-xs tracking-wider flex items-center justify-center shrink-0 uppercase ${getProvincePlateChipClasses(prov.code)}`}
+                            >
                               {prov.code}
                             </span>
                             <span className="font-semibold truncate">{prov.name} ({prov.code})</span>
@@ -458,12 +468,14 @@ export function VehiclesScreen() {
                     )}
                   </div>
                 ) : (
-                  <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-xl flex items-center justify-between gap-2 mb-2">
+                  <div className="p-2.5 bg-gray-100 border border-gray-200/80 rounded-2xl flex items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-md bg-white border border-gray-200 text-[#941329] font-mono font-bold text-[10px] flex items-center justify-center shadow-2xs">
+                      <span
+                        className={`w-8 h-6 rounded-[4px] border-2 font-['Oswald',sans-serif] font-semibold text-xs tracking-wider flex items-center justify-center uppercase ${getProvincePlateChipClasses(provinceCode)}`}
+                      >
                         {provinceCode}
                       </span>
-                      <span className="text-xs font-semibold text-gray-900">
+                      <span className="text-xs font-semibold text-gray-950">
                         {SA_PROVINCES.find((p) => p.code === provinceCode)?.name || 'Selected'} ({provinceCode})
                       </span>
                     </div>
@@ -475,17 +487,17 @@ export function VehiclesScreen() {
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[11px] font-semibold text-gray-600">
                     Registration Number
                   </label>
-                  <span className="text-[10px] text-gray-500 font-medium">
+                  <span className="text-[10px] text-gray-400 font-medium">
                     Tag: {SA_PROVINCES.find((p) => p.code === provinceCode)?.plateExample}
                   </span>
                 </div>
 
                 {/* Live Provincial Plate Artwork Preview */}
-                <div className="mb-2 max-w-[240px] mx-auto rounded-2xl overflow-hidden p-1.5 bg-gray-100 border border-gray-200 shadow-inner">
+                <div className="mb-2.5 max-w-[240px] mx-auto rounded-2xl overflow-hidden p-1.5 bg-gray-50 border border-gray-200">
                   <ProvincialPlate
                     provinceCode={provinceCode}
                     plateText={plate.trim() ? (plate.endsWith(provinceCode) ? plate : `${plate} ${provinceCode}`) : SA_PROVINCES.find((p) => p.code === provinceCode)?.plateExample}
@@ -499,19 +511,21 @@ export function VehiclesScreen() {
                     value={plate}
                     onChange={(e) => setPlate(e.target.value.toUpperCase())}
                     placeholder={provinceCode === 'GP' ? 'e.g. AB 12 CD GP' : provinceCode === 'WC' ? 'e.g. CA 123-456' : 'e.g. 123-456'}
-                    className="w-full text-center py-2.5 px-3 bg-gray-50 border border-gray-200 focus:bg-white focus:border-[#B81D39] focus:ring-2 focus:ring-[#B81D39]/20 rounded-xl text-sm font-mono font-black text-gray-950 placeholder:text-gray-400 focus:outline-none uppercase transition-all"
+                    className="w-full text-center py-3 px-4 bg-gray-100 border border-gray-200/90 focus:bg-white focus:border-gray-400 focus:ring-2 focus:ring-gray-950/15 rounded-2xl text-sm font-mono font-bold text-gray-950 placeholder:text-gray-400 focus:outline-none uppercase transition-all"
                   />
-                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
-                    <span className="text-[10px] font-mono font-bold bg-white text-gray-700 border border-gray-200 px-1.5 py-0.5 rounded shadow-2xs">
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    <span
+                      className={`text-xs font-['Oswald',sans-serif] font-semibold tracking-wider border-2 px-2 py-0.5 rounded-[4px] uppercase ${getProvincePlateChipClasses(provinceCode)}`}
+                    >
                       {provinceCode}
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                     Make
                   </label>
                   <input
@@ -519,11 +533,11 @@ export function VehiclesScreen() {
                     value={make}
                     onChange={(e) => setMake(e.target.value)}
                     placeholder="e.g. Ford"
-                    className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                    className="w-full px-3.5 py-2.5 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                     Model
                   </label>
                   <input
@@ -531,13 +545,13 @@ export function VehiclesScreen() {
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     placeholder="e.g. Fiesta"
-                    className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                    className="w-full px-3.5 py-2.5 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Colour
                 </label>
                 <input
@@ -545,15 +559,15 @@ export function VehiclesScreen() {
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
                   placeholder="e.g. Metallic Grey"
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 />
               </div>
 
-              <div className="pt-2">
+              <div className="pt-1.5">
                 <button
                   type="submit"
                   disabled={isSubmitting || !plate.trim()}
-                  className="w-full py-3.5 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl shadow-lg shadow-red-900/20 transition-all active:scale-[0.99] disabled:bg-gray-200 disabled:text-gray-400 disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full h-[50px] bg-gray-950 hover:bg-black text-white font-semibold text-sm rounded-full transition-all active:scale-[0.985] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isSubmitting ? 'Registering...' : 'Register as Driver'}
                 </button>
@@ -565,35 +579,41 @@ export function VehiclesScreen() {
 
       {/* OWNERSHIP PROOF MODAL (Rule 4: Paid plan check + Admin review) */}
       {isOwnershipDocOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
-          <div className="pro-form-card text-gray-950 rounded-[32px] max-w-sm w-full p-6 shadow-2xl relative border border-gray-100 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsOwnershipDocOpen(false)}
+        >
+          <div
+            className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setIsOwnershipDocOpen(false)}
               aria-label="Close modal"
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-950 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="pro-squircle mb-3.5">
-              <FileText className="w-6 h-6 text-[#941329]" />
+            <div className="w-11 h-11 rounded-2xl bg-gray-100 border border-gray-200 text-gray-900 flex items-center justify-center mb-3.5">
+              <FileText className="w-5 h-5" />
             </div>
 
             <h2 className="text-xl font-bold font-display text-gray-950 tracking-tight">
               Submit Ownership Proof
             </h2>
-            <p className="text-xs text-gray-600 mt-0.5">
+            <p className="text-xs text-gray-500 mt-0.5">
               To become the verified owner, submit your V5C registration or vehicle title. An admin will review it.
             </p>
 
             {/* Rule 4: Paying never automatically grants ownership */}
-            <div className="mt-3 p-3 bg-amber-50 rounded-2xl text-xs text-amber-900 leading-relaxed border border-amber-200">
+            <div className="mt-3.5 p-3 bg-amber-50 rounded-2xl text-xs text-amber-800 leading-relaxed border border-amber-200">
               <strong className="text-amber-950">Important Rule:</strong> Paying for an Owner Plan does not automatically make you the owner. Documents must be verified by a compliance admin.
             </div>
 
             {docFeedback?.error && (
-              <div className="mt-3 p-3 bg-rose-50 text-rose-700 border border-rose-200 rounded-2xl text-xs space-y-2 font-medium">
+              <div className="mt-3 p-3 bg-red-50 text-red-700 border border-red-200 rounded-2xl text-xs space-y-2.5">
                 <p>{docFeedback.error}</p>
                 {docFeedback.requiresUpgrade && (
                   <button
@@ -602,7 +622,7 @@ export function VehiclesScreen() {
                       await updateUserPreferences({ plan: 'paid_owner' });
                       setDocFeedback({ message: 'Upgraded to Paid Owner Plan! Now click submit below.' });
                     }}
-                    className="w-full py-2 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors"
+                    className="w-full h-[44px] bg-gray-950 hover:bg-black text-white font-semibold text-xs rounded-full cursor-pointer transition-all"
                   >
                     Upgrade to Paid Owner Plan (R49/mo)
                   </button>
@@ -611,29 +631,29 @@ export function VehiclesScreen() {
             )}
 
             {docFeedback?.message && (
-              <div className="mt-3 p-3 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-2xl text-xs font-medium">
+              <div className="mt-3 p-3 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-2xl text-xs">
                 {docFeedback.message}
               </div>
             )}
 
-            <form onSubmit={handleSubmitDoc} className="mt-4 space-y-3">
+            <form onSubmit={handleSubmitDoc} className="mt-4 space-y-3.5">
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Document Type
                 </label>
                 <select
                   value={docType}
                   onChange={(e) => setDocType(e.target.value)}
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 >
-                  <option value="v5c_logbook" className="bg-white text-gray-900">V5C Registration Certificate (Logbook)</option>
-                  <option value="title_certificate" className="bg-white text-gray-900">Vehicle Title / Certificate</option>
-                  <option value="bill_of_sale" className="bg-white text-gray-900">Bill of Sale with Insurance Document</option>
+                  <option value="v5c_logbook" className="bg-white text-gray-950">V5C Registration Certificate (Logbook)</option>
+                  <option value="title_certificate" className="bg-white text-gray-950">Vehicle Title / Certificate</option>
+                  <option value="bill_of_sale" className="bg-white text-gray-950">Bill of Sale with Insurance Document</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Document File Name
                 </label>
                 <input
@@ -642,7 +662,7 @@ export function VehiclesScreen() {
                   value={docName}
                   onChange={(e) => setDocName(e.target.value)}
                   placeholder="e.g. V5C_Logbook.pdf"
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 />
               </div>
 
@@ -651,11 +671,11 @@ export function VehiclesScreen() {
                 <span>Simulated Secure Document Attachment</span>
               </div>
 
-              <div className="pt-2">
+              <div className="pt-1.5">
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-3.5 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl disabled:bg-gray-200 disabled:text-gray-400 disabled:shadow-none shadow-lg shadow-red-900/20 transition-all active:scale-[0.99] cursor-pointer"
+                  className="w-full h-[50px] bg-gray-950 hover:bg-black text-white font-semibold text-sm rounded-full disabled:opacity-40 transition-all active:scale-[0.985] cursor-pointer"
                 >
                   {isSubmitting ? 'Submitting to Admin...' : 'Submit for Admin Review'}
                 </button>
@@ -667,31 +687,37 @@ export function VehiclesScreen() {
 
       {/* ADD TRUSTED CONTACT MODAL (Rule 5: with consent) */}
       {isAddContactOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-in fade-in">
-          <div className="pro-form-card text-gray-950 rounded-[32px] max-w-sm w-full p-6 shadow-2xl relative border border-gray-100 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsAddContactOpen(false)}
+        >
+          <div
+            className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setIsAddContactOpen(false)}
               aria-label="Close modal"
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-950 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="pro-squircle mb-3.5">
-              <UserPlus className="w-6 h-6 text-[#941329]" />
+            <div className="w-11 h-11 rounded-2xl bg-gray-100 border border-gray-200 text-gray-900 flex items-center justify-center mb-3.5">
+              <UserPlus className="w-5 h-5" />
             </div>
 
             <h2 className="text-xl font-bold font-display text-gray-950 tracking-tight">
               Add Trusted Contact
             </h2>
-            <p className="text-xs text-gray-600 mt-0.5">
+            <p className="text-xs text-gray-500 mt-0.5">
               Trusted contacts receive a copy of safety alerts for this vehicle.
             </p>
 
-            <form onSubmit={handleAddContact} className="mt-4 space-y-3">
+            <form onSubmit={handleAddContact} className="mt-4 space-y-3.5">
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Contact Name
                 </label>
                 <input
@@ -700,12 +726,12 @@ export function VehiclesScreen() {
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   placeholder="e.g. Sarah Morgan"
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Mobile Phone Number
                 </label>
                 <input
@@ -714,12 +740,12 @@ export function VehiclesScreen() {
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
                   placeholder="+27 82 555 0321"
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
                   Relationship
                 </label>
                 <input
@@ -727,29 +753,29 @@ export function VehiclesScreen() {
                   value={relationship}
                   onChange={(e) => setRelationship(e.target.value)}
                   placeholder="e.g. Spouse / Fleet Partner"
-                  className="w-full p-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B81D39]/20 focus:border-[#B81D39] transition-all"
+                  className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
                 />
               </div>
 
               {/* Consent checkbox (Rule 5 requirement) */}
-              <label className="flex items-start gap-2.5 p-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs text-gray-700 cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3.5 bg-gray-100 border border-gray-200/80 rounded-2xl text-xs text-gray-700 cursor-pointer">
                 <input
                   type="checkbox"
                   required
                   checked={consentGiven}
                   onChange={(e) => setConsentGiven(e.target.checked)}
-                  className="mt-0.5 accent-[#941329] rounded"
+                  className="mt-0.5 accent-gray-950 rounded"
                 />
                 <span>
                   I confirm this person has given explicit consent to receive vehicle notifications on their mobile.
                 </span>
               </label>
 
-              <div className="pt-2">
+              <div className="pt-1.5">
                 <button
                   type="submit"
                   disabled={isSubmitting || !consentGiven}
-                  className="w-full py-3.5 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl disabled:bg-gray-200 disabled:text-gray-400 disabled:shadow-none shadow-lg shadow-red-900/20 transition-all active:scale-[0.99] cursor-pointer"
+                  className="w-full h-[50px] bg-gray-950 hover:bg-black text-white font-semibold text-sm rounded-full disabled:opacity-40 transition-all active:scale-[0.985] cursor-pointer"
                 >
                   {isSubmitting ? 'Saving...' : 'Add Trusted Contact'}
                 </button>

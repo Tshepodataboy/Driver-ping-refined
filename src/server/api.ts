@@ -1,16 +1,18 @@
 import express, { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 const scrypt = promisify(scryptCallback);
 import { db, DbUser } from './db.js';
 import { getGeminiClient, isGeminiConfigured, generateGeminiContentWithFallback, Type } from './gemini.js';
 import { normalizePlateScanResult } from './plateScan.js';
 import { toIncidentArea } from '../utils/incidentArea.js';
+import type { AccidentDispatchSummary } from '../types/index.js';
 import {
   checkFreeRouteHealth,
   geocodePlaces,
   reverseGeocodePoint,
+  snapPointToRoad,
   computeRoute,
   resolveNetworkLocation,
   HazardKind,
@@ -18,9 +20,10 @@ import {
 
 export const apiRouter = express.Router();
 
+// Use an explicitly configured secret in production, and an ephemeral per-process
+// random secret in development when JWT_SECRET is not provided.
+const EPHEMERAL_DEV_JWT_SECRET = randomBytes(32).toString('hex');
 
-// Use an explicitly configured secret in production. Never fall back to a
-// hardcoded production secret: doing so could allow token forgery across deployments.
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (process.env.NODE_ENV === 'production') {
@@ -32,12 +35,86 @@ function getJwtSecret(): string {
     return secret.trim();
   }
 
-  // Backwards-compatible local development only.
   if (secret && secret.trim().length >= 16) return secret.trim();
-  return 'driver_ping_dev_only_jwt_secret_not_for_prod';
+  return EPHEMERAL_DEV_JWT_SECRET;
 }
 
 const JWT_SECRET = getJwtSecret();
+
+function safeTimingEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+const SAFE_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function sanitizeSafeMediaUrl(
+  raw: unknown,
+  options: { allowDataImage?: boolean; maxLength?: number } = {}
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Media URL must be a string.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: '' };
+  }
+  const maxLength = options.maxLength ?? 3_500_000;
+  if (trimmed.length > maxLength) {
+    return { ok: false, error: 'Image is too large. Please choose a smaller photo.' };
+  }
+
+  if (options.allowDataImage !== false && SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) {
+    return { ok: true, value: trimmed };
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return { ok: true, value: trimmed };
+    }
+  } catch {
+    // Fall through to invalid error
+  }
+
+  return {
+    ok: false,
+    error: 'Invalid media format. Only http(s) URLs and raster PNG/JPEG/WEBP/GIF images are allowed.',
+  };
+}
+
+const rateLimitStore = new Map<string, number[]>();
+
+function createRateLimiter(maxRequests: number, windowMs: number, bucket: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${bucket}:${ip}`;
+    const now = Date.now();
+    const recent = (rateLimitStore.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxRequests) {
+      res.status(429).json({
+        error: 'Too many requests. Please wait a moment and try again.',
+      });
+      return;
+    }
+    recent.push(now);
+    rateLimitStore.set(key, recent);
+    if (rateLimitStore.size > 5000) {
+      for (const [k, stamps] of rateLimitStore.entries()) {
+        if (stamps.every((ts) => now - ts >= windowMs)) {
+          rateLimitStore.delete(k);
+        }
+      }
+    }
+    next();
+  };
+}
+
+const authRateLimiter = createRateLimiter(25, 10 * 60_000, 'auth');
+const aiRateLimiter = createRateLimiter(30, 10 * 60_000, 'ai');
 
 // Extend Express Request to carry authenticated user
 export interface AuthenticatedRequest extends Request {
@@ -81,6 +158,7 @@ export async function authenticateUser(
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({
       error: 'Authentication required. Please sign in or provide a valid Bearer token.',
+      requiresLogin: true,
     });
     return;
   }
@@ -88,13 +166,16 @@ export async function authenticateUser(
   const token = authHeader.slice(7).trim();
   const payload = verifyToken(token);
   if (!payload || !payload.sub) {
-    res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
+    res.status(401).json({
+      error: 'Invalid or expired session token. Please sign in again.',
+      requiresLogin: true,
+    });
     return;
   }
 
   const user = await db.getUserById(payload.sub);
   if (!user) {
-    res.status(401).json({ error: 'User account not found.' });
+    res.status(401).json({ error: 'User account not found.', requiresLogin: true });
     return;
   }
 
@@ -201,59 +282,81 @@ export const ALLOWED_DEMO_ACCOUNT_IDS = new Set([
   'usr_admin_003',  // Compliance Admin (Admin Role)
 ]);
 
-// Request 6-digit OTP (Treated as simulated prototype demo; never leaks code in public API)
-apiRouter.post('/auth/request-otp', async (req: Request, res: Response) => {
-  const { phone } = req.body;
-  if (!phone || typeof phone !== 'string' || phone.trim().length < 6) {
+export function isDemoRequestUser(user?: Pick<DbUser, 'id'> | null): boolean {
+  return Boolean(user?.id && ALLOWED_DEMO_ACCOUNT_IDS.has(user.id));
+}
+
+// Request 6-digit OTP (Requires verified generated OTP; never leaks or uses static codes)
+apiRouter.post('/auth/request-otp', authRateLimiter, async (req: Request, res: Response) => {
+  const { phone } = req.body || {};
+  if (!phone || typeof phone !== 'string' || phone.trim().length < 6 || phone.trim().length > 40) {
     return res.status(400).json({ error: 'Valid phone number required' });
   }
 
   const cleanPhone = phone.trim();
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  if (cleanPhone.includes('@')) {
+    return res.status(400).json({ error: 'Please use email sign-in for email addresses.' });
+  }
+
+  const existingUser = await db.getUserByPhone(cleanPhone);
+  if (existingUser?.role === 'admin') {
+    return res.status(403).json({ error: 'OTP sign-in is not permitted for administrator accounts.' });
+  }
+
+  const code = randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 10 * 60000).toISOString(); // 10 min
 
   await db.createOtp(cleanPhone, code, expiresAt);
 
-  // Security: Do NOT leak generated OTP through public API responses
   return res.json({
     success: true,
-    message: process.env.NODE_ENV === 'production'
-      ? 'If the number is eligible, a verification code will be sent.'
-      : `Demo verification code simulated for ${cleanPhone}. In this local demo, enter code: 123456`,
+    message: 'If the number is eligible, a verification code has been issued.',
   });
 });
 
-// Verify OTP & Sign In / Register (Clearly demo-only prototype flow)
-apiRouter.post('/auth/verify-otp', async (req: Request, res: Response) => {
-  const { phone, code, fullName } = req.body;
-  if (!phone || !code) {
+// Verify OTP & Sign In / Register
+apiRouter.post('/auth/verify-otp', authRateLimiter, async (req: Request, res: Response) => {
+  const { phone, code, fullName } = req.body || {};
+  if (typeof phone !== 'string' || typeof code !== 'string' || !phone.trim() || !code.trim()) {
     return res.status(400).json({ error: 'Phone and code are required' });
   }
 
   const cleanPhone = phone.trim();
+  const cleanCode = code.trim();
+  if (cleanPhone.includes('@')) {
+    return res.status(400).json({ error: 'Please use email sign-in for email addresses.' });
+  }
+
   const otpRecord = await db.getLatestUnverifiedOtp(cleanPhone);
+  const notExpired = Boolean(
+    otpRecord && new Date(otpRecord.expiresAt).getTime() > Date.now()
+  );
+  const isValid = Boolean(
+    otpRecord && notExpired && safeTimingEqual(String(otpRecord.code), cleanCode)
+  );
 
-  // The fixed code is for local demos only. Production must use a generated OTP.
-  const isLocalDemoCode = process.env.NODE_ENV !== 'production' && code.trim() === '123456';
-  const isValid = isLocalDemoCode || Boolean(otpRecord && otpRecord.code === code.trim());
-
-  if (!isValid) {
+  if (!isValid || !otpRecord) {
     return res.status(401).json({
       error: 'Invalid or expired verification code.',
     });
   }
 
-  if (otpRecord) {
-    await db.markOtpVerified(otpRecord.id);
+  let user = await db.getUserByPhone(cleanPhone);
+  if (user?.role === 'admin') {
+    return res.status(403).json({ error: 'OTP sign-in is not permitted for administrator accounts.' });
   }
 
-  let user = await db.getUserByPhone(cleanPhone);
-  let isNew = false;
+  await db.markOtpVerified(otpRecord.id);
 
+  let isNew = false;
   if (!user) {
+    const safeFullName =
+      typeof fullName === 'string' && fullName.trim()
+        ? fullName.trim().slice(0, 120)
+        : `Driver ${cleanPhone.slice(-4)}`;
     user = await db.createUser({
       phone: cleanPhone,
-      fullName: fullName?.trim() || `Driver ${cleanPhone.slice(-4)}`,
+      fullName: safeFullName,
       role: 'user', // New self-registered users are ALWAYS 'user' role, never 'admin'
       plan: 'free',
       smsOptIn: false,
@@ -266,7 +369,7 @@ apiRouter.post('/auth/verify-otp', async (req: Request, res: Response) => {
       actionType: 'USER_REGISTERED_PHONE',
       targetId: user.id,
       targetType: 'user',
-      detailsJson: { phone: cleanPhone, note: 'Demo phone registration' },
+      detailsJson: { phone: cleanPhone, note: 'OTP phone registration' },
     });
   }
 
@@ -300,7 +403,8 @@ async function verifyPassword(password: string, storedHash: string): Promise<{ v
     return { valid: timingSafeEqual(keyBuf, derived), needsUpgrade: false };
   }
   // Backwards-compatible check for legacy plaintext rows in Supabase; upgrades to scrypt on sign-in
-  return { valid: storedHash === password, needsUpgrade: storedHash === password };
+  const matches = safeTimingEqual(storedHash, password);
+  return { valid: matches, needsUpgrade: matches };
 }
 
 // Email/password authentication delegated to Supabase Auth with PostgreSQL backup.
@@ -320,8 +424,8 @@ async function supabaseAuthRequest(path: string, body: Record<string, unknown>) 
   return { response, data };
 }
 
-apiRouter.post('/auth/email-login', async (req: Request, res: Response) => {
-  const { email, password, fullName, defaultPlate, defaultProvinceCode, mode } = req.body;
+apiRouter.post('/auth/email-login', authRateLimiter, async (req: Request, res: Response) => {
+  const { email, password, fullName, defaultPlate, defaultProvinceCode, mode } = req.body || {};
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
@@ -500,7 +604,9 @@ apiRouter.post('/auth/email-login', async (req: Request, res: Response) => {
 
     // 5. Handle successful Supabase Auth sign in
     if (supabaseSuccess && supabaseUserData) {
+      let isFirstDriverPingLogin = false;
       if (!user) {
+        isFirstDriverPingLogin = true;
         const dName = typeof supabaseUserData.user_metadata?.full_name === 'string'
           ? supabaseUserData.user_metadata.full_name
           : displayName;
@@ -515,7 +621,7 @@ apiRouter.post('/auth/email-login', async (req: Request, res: Response) => {
         await db.setPasswordHash(user.id, passwordHash);
       }
       const token = generateToken(user);
-      return res.json({ success: true, token, user, isNew: false });
+      return res.json({ success: true, token, user, isNew: isFirstDriverPingLogin });
     }
 
     // 6. If authentication failed, inform user specifically whether email doesn't exist or password was incorrect
@@ -537,7 +643,7 @@ apiRouter.post('/auth/email-login', async (req: Request, res: Response) => {
 });
 
 // Demo Account Login (Allows demo persona access)
-apiRouter.post('/auth/demo-login', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/auth/demo-login', authRateLimiter, optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   // If the user is currently authenticated with a real (non-demo) account, block switching
   if (req.user && !ALLOWED_DEMO_ACCOUNT_IDS.has(req.user.id)) {
     return res.status(403).json({
@@ -596,7 +702,7 @@ apiRouter.get('/auth/demo-accounts', optionalAuth, async (req: AuthenticatedRequ
 // Update user preferences (SMS, Plan, Default Plate, Phone / Call Number, Name)
 apiRouter.patch('/user/preferences', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
-  const { smsOptIn, smsMonthlyCapPence, plan, fullName, phone, defaultPlate, defaultProvinceCode, homeProvince, homeCity } = req.body;
+  const { smsOptIn, smsMonthlyCapPence, plan, fullName, phone, defaultPlate, defaultProvinceCode, homeProvince, homeCity } = req.body || {};
 
   if (homeProvince !== undefined || homeCity !== undefined) {
     if (typeof homeProvince !== 'string' || !homeProvince.trim() || typeof homeCity !== 'string' || !homeCity.trim()) {
@@ -604,23 +710,151 @@ apiRouter.patch('/user/preferences', authenticateUser, async (req: Authenticated
     }
   }
 
-  const updated = await db.updateUserPreferences(user.id, {
+  let validatedPhone: string | undefined;
+  if (phone !== undefined) {
+    if (typeof phone !== 'string' || phone.trim().length < 5 || phone.trim().length > 255) {
+      return res.status(400).json({ error: 'Please enter a valid contact phone number.' });
+    }
+    const cleanPhone = phone.trim();
+    if (cleanPhone.includes('@') && cleanPhone.toLowerCase() !== user.phone.toLowerCase()) {
+      return res.status(400).json({ error: 'Login email address cannot be reassigned via preferences.' });
+    }
+    if (cleanPhone.toLowerCase() !== user.phone.toLowerCase()) {
+      const existingOwner = await db.getUserByPhone(cleanPhone);
+      if (existingOwner && existingOwner.id !== user.id) {
+        return res.status(409).json({ error: 'This contact number is already linked to another account.' });
+      }
+      validatedPhone = cleanPhone;
+    }
+  }
+
+  const prefUpdates: Partial<DbUser> = {
     smsOptIn: typeof smsOptIn === 'boolean' ? smsOptIn : undefined,
-    smsMonthlyCapPence: typeof smsMonthlyCapPence === 'number' && smsMonthlyCapPence >= 100 ? smsMonthlyCapPence : undefined,
+    smsMonthlyCapPence:
+      typeof smsMonthlyCapPence === 'number' && Number.isFinite(smsMonthlyCapPence) && smsMonthlyCapPence >= 100 && smsMonthlyCapPence <= 100000
+        ? Math.round(smsMonthlyCapPence)
+        : undefined,
     plan: plan === 'free' || plan === 'paid_owner' ? plan : undefined,
-    fullName: typeof fullName === 'string' && fullName.trim() ? fullName.trim() : undefined,
-    phone: typeof phone === 'string' && phone.trim() ? phone.trim() : undefined,
-    defaultPlate: typeof defaultPlate === 'string' ? defaultPlate.trim().toUpperCase() : undefined,
-    defaultProvinceCode: typeof defaultProvinceCode === 'string' ? defaultProvinceCode.trim().toUpperCase() : undefined,
-    homeProvince: typeof homeProvince === 'string' ? homeProvince.trim().toUpperCase() : undefined,
-    homeCity: typeof homeCity === 'string' ? homeCity.trim() : undefined,
-  });
+    fullName: typeof fullName === 'string' && fullName.trim() ? fullName.trim().slice(0, 120) : undefined,
+    phone: validatedPhone,
+    defaultPlate: typeof defaultPlate === 'string' ? defaultPlate.trim().toUpperCase().slice(0, 30) : undefined,
+    defaultProvinceCode: typeof defaultProvinceCode === 'string' ? defaultProvinceCode.trim().toUpperCase().slice(0, 20) : undefined,
+    homeProvince: typeof homeProvince === 'string' ? homeProvince.trim().toUpperCase().slice(0, 20) : undefined,
+    homeCity: typeof homeCity === 'string' ? homeCity.trim().slice(0, 100) : undefined,
+  };
+
+  if (isDemoRequestUser(user)) {
+    const simulatedUser: DbUser = {
+      ...user,
+      ...(prefUpdates.smsOptIn !== undefined ? { smsOptIn: prefUpdates.smsOptIn } : {}),
+      ...(prefUpdates.smsMonthlyCapPence !== undefined ? { smsMonthlyCapPence: prefUpdates.smsMonthlyCapPence } : {}),
+      ...(prefUpdates.plan !== undefined ? { plan: prefUpdates.plan } : {}),
+      ...(prefUpdates.fullName !== undefined ? { fullName: prefUpdates.fullName } : {}),
+      ...(prefUpdates.phone !== undefined ? { phone: prefUpdates.phone } : {}),
+      ...(prefUpdates.defaultPlate !== undefined ? { defaultPlate: prefUpdates.defaultPlate } : {}),
+      ...(prefUpdates.defaultProvinceCode !== undefined ? { defaultProvinceCode: prefUpdates.defaultProvinceCode } : {}),
+      ...(prefUpdates.homeProvince !== undefined ? { homeProvince: prefUpdates.homeProvince } : {}),
+      ...(prefUpdates.homeCity !== undefined ? { homeCity: prefUpdates.homeCity } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    return res.json({ success: true, isDemo: true, user: simulatedUser });
+  }
+
+  const updated = await db.updateUserPreferences(user.id, prefUpdates);
 
   if (!updated) {
     return res.status(500).json({ error: 'Failed to update user preferences' });
   }
 
   return res.json({ success: true, user: updated });
+});
+
+// Personal Emergency Contacts ("My Contact")
+apiRouter.get('/user/contacts', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const contacts = await db.getEmergencyContacts(user.id);
+  return res.json({ contacts });
+});
+
+apiRouter.post('/user/contacts', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const { name, phone, relationship } = req.body || {};
+
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) {
+    return res.status(400).json({ error: 'Contact name is required (up to 100 characters).' });
+  }
+  if (typeof phone !== 'string' || !phone.trim() || phone.trim().length > 255) {
+    return res.status(400).json({ error: 'Contact phone number or email is required.' });
+  }
+
+  const trimmedPhone = phone.trim();
+  const digitCount = trimmedPhone.replace(/\D/g, '').length;
+  const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedPhone);
+  if (!looksLikeEmail && digitCount < 5) {
+    return res.status(400).json({ error: 'Please enter a valid phone number or email address.' });
+  }
+
+  const cleanName = name.trim().slice(0, 100);
+  const cleanRel =
+    typeof relationship === 'string' && relationship.trim()
+      ? relationship.trim().slice(0, 50)
+      : 'Family';
+
+  if (isDemoRequestUser(user)) {
+    const contact = {
+      id: `demo_ec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: user.id,
+      name: cleanName,
+      phone: trimmedPhone,
+      relationship: cleanRel,
+      createdAt: new Date().toISOString(),
+    };
+    return res.json({ success: true, isDemo: true, contact });
+  }
+
+  const contact = await db.createEmergencyContact({
+    userId: user.id,
+    name: cleanName,
+    phone: trimmedPhone,
+    relationship: cleanRel,
+  });
+
+  await db.createAuditLog({
+    actorId: user.id,
+    actionType: 'EMERGENCY_CONTACT_ADDED',
+    targetId: contact.id,
+    targetType: 'emergency_contact',
+    detailsJson: { relationship: contact.relationship },
+  }).catch(() => {});
+
+  return res.status(201).json({ success: true, contact });
+});
+
+apiRouter.delete('/user/contacts/:id', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const contactId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!contactId) {
+    return res.status(400).json({ error: 'Valid contact ID is required.' });
+  }
+
+  if (isDemoRequestUser(user)) {
+    return res.json({ success: true, isDemo: true, deletedId: contactId });
+  }
+
+  const deleted = await db.deleteEmergencyContact(contactId, user.id);
+  if (!deleted) {
+    return res.status(404).json({ error: 'Emergency contact not found.' });
+  }
+
+  await db.createAuditLog({
+    actorId: user.id,
+    actionType: 'EMERGENCY_CONTACT_REMOVED',
+    targetId: contactId,
+    targetType: 'emergency_contact',
+    detailsJson: {},
+  }).catch(() => {});
+
+  return res.json({ success: true, deletedId: contactId });
 });
 
 // ============================================================================
@@ -650,14 +884,85 @@ apiRouter.post('/vehicles/register', authenticateUser, async (req: Authenticated
 
   let vehicle = await db.getVehicleByPlate(norm);
 
+  if (isDemoRequestUser(user)) {
+    const now = new Date().toISOString();
+    if (vehicle) {
+      const existingDriver = await db.getVehicleDriver(vehicle.id, user.id);
+      if (existingDriver) {
+        return res.status(400).json({
+          error: `You are already registered for ${vehicle.plateDisplay} (${existingDriver.status})`,
+        });
+      }
+    }
+
+    const demoVehicle = vehicle || {
+      id: `demo_veh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      plateNormalized: norm,
+      plateDisplay: formatDisplayPlate(plate),
+      make: typeof make === 'string' && make.trim() ? make.trim().slice(0, 50) : 'Vehicle',
+      model: typeof model === 'string' ? model.trim().slice(0, 50) : '',
+      color: typeof color === 'string' && color.trim() ? color.trim().slice(0, 30) : 'Standard',
+      verifiedOwnerId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const hasVerifiedOwner = demoVehicle.verifiedOwnerId !== null;
+    const status: 'approved' | 'pending_owner_approval' = hasVerifiedOwner
+      ? 'pending_owner_approval'
+      : 'approved';
+
+    const demoDriverRecord = {
+      id: `demo_vd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      vehicleId: demoVehicle.id,
+      userId: user.id,
+      role: 'driver' as const,
+      status,
+      requestedAt: now,
+      approvedAt: status === 'approved' ? now : null,
+    };
+
+    const frontendVehicle = {
+      ...demoVehicle,
+      userRole: 'driver' as const,
+      driverStatus: status,
+      isVerifiedOwner: false,
+      allDrivers: [
+        {
+          id: demoDriverRecord.id,
+          userId: user.id,
+          fullName: user.fullName,
+          phone: user.phone,
+          role: 'driver' as const,
+          status,
+          requestedAt: now,
+          approvedAt: demoDriverRecord.approvedAt,
+        },
+      ],
+      trustedContacts: [],
+      pendingOwnershipVerification: false,
+    };
+
+    return res.json({
+      success: true,
+      isDemo: true,
+      vehicle: demoVehicle,
+      driverRecord: demoDriverRecord,
+      frontendVehicle,
+      message: hasVerifiedOwner
+        ? `Registration submitted. Since this vehicle has a verified owner, your request is awaiting their approval.`
+        : `Successfully registered as driver for ${demoVehicle.plateDisplay}!`,
+    });
+  }
+
   // If vehicle doesn't exist, create it
   if (!vehicle) {
     vehicle = await db.createVehicle({
       plateNormalized: norm,
       plateDisplay: formatDisplayPlate(plate),
-      make: make?.trim() || 'Vehicle',
-      model: model?.trim() || '',
-      color: color?.trim() || 'Standard',
+      make: typeof make === 'string' && make.trim() ? make.trim().slice(0, 50) : 'Vehicle',
+      model: typeof model === 'string' ? model.trim().slice(0, 50) : '',
+      color: typeof color === 'string' && color.trim() ? color.trim().slice(0, 30) : 'Standard',
     });
   }
 
@@ -714,32 +1019,69 @@ apiRouter.post('/vehicles/:id/submit-ownership', authenticateUser, async (req: A
   }
 
   const { id } = req.params;
-  const vehicle = await db.getVehicleById(id);
-  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found' });
+  const isDemo = isDemoRequestUser(user);
+  const isDemoSyntheticVehicle = isDemo && id.startsWith('demo_veh_');
+  const vehicle = isDemoSyntheticVehicle ? null : await db.getVehicleById(id);
+  if (!isDemoSyntheticVehicle && !vehicle) {
+    return res.status(404).json({ error: 'Vehicle not found' });
+  }
 
-  const { documentName, documentType, documentUrl } = req.body;
-  if (!documentName) {
+  const { documentName, documentType, documentUrl } = req.body || {};
+  if (typeof documentName !== 'string' || !documentName.trim()) {
     return res.status(400).json({ error: 'Document name and file are required' });
   }
 
+  let safeDocUrl = 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400';
+  if (documentUrl !== undefined && documentUrl !== null && documentUrl !== '') {
+    const urlCheck = sanitizeSafeMediaUrl(documentUrl, { allowDataImage: true });
+    if (!urlCheck.ok) {
+      return res.status(400).json({ error: urlCheck.error });
+    }
+    if (urlCheck.value) safeDocUrl = urlCheck.value;
+  }
+
   // Check if there's already a pending verification
-  const existingPending = await db.getPendingVerification(vehicle.id, user.id);
-  if (existingPending) {
-    return res.status(400).json({ error: 'You already have a document submission pending review.' });
+  if (vehicle) {
+    const existingPending = await db.getPendingVerification(vehicle.id, user.id);
+    if (existingPending) {
+      return res.status(400).json({ error: 'You already have a document submission pending review.' });
+    }
+  }
+
+  if (isDemo) {
+    const now = new Date().toISOString();
+    return res.json({
+      success: true,
+      isDemo: true,
+      verification: {
+        id: `demo_verif_${Date.now()}`,
+        vehicleId: id,
+        userId: user.id,
+        documentName: documentName.trim().slice(0, 255),
+        documentType: typeof documentType === 'string' && documentType.trim() ? documentType.trim().slice(0, 50) : 'v5c_logbook',
+        documentUrl: safeDocUrl,
+        status: 'pending',
+        adminNotes: null,
+        submittedAt: now,
+        reviewedAt: null,
+        reviewedById: null,
+      },
+      message: 'Ownership documentation submitted. Our compliance team will review your logbook shortly.',
+    });
   }
 
   const verification = await db.createOwnershipVerification({
-    vehicleId: vehicle.id,
+    vehicleId: vehicle!.id,
     userId: user.id,
-    documentName: documentName.trim(),
-    documentType: documentType || 'v5c_logbook',
-    documentUrl: documentUrl || 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400',
+    documentName: documentName.trim().slice(0, 255),
+    documentType: typeof documentType === 'string' && documentType.trim() ? documentType.trim().slice(0, 50) : 'v5c_logbook',
+    documentUrl: safeDocUrl,
   });
 
   await db.createAuditLog({
     actorId: user.id,
     actionType: 'OWNERSHIP_DOC_SUBMITTED',
-    targetId: vehicle.id,
+    targetId: vehicle!.id,
     targetType: 'vehicle',
     detailsJson: { documentName: verification.documentName },
   });
@@ -756,19 +1098,25 @@ apiRouter.post('/vehicles/:id/drivers/:driverId/:action', authenticateUser, asyn
   const user = req.user!;
   const { id, driverId, action } = req.params;
 
-  const vehicle = await db.getVehicleById(id);
-  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found' });
-
-  // Access control: Only verified owner can manage drivers
-  if (vehicle.verifiedOwnerId !== user.id) {
-    return res.status(403).json({ error: 'Only the verified vehicle owner can manage driver access.' });
-  }
-
   if (action !== 'approve' && action !== 'remove' && action !== 'reject') {
     return res.status(400).json({ error: 'Invalid action. Supported: approve, remove, reject' });
   }
 
-  const success = await db.updateDriverStatus(driverId, action as any);
+  const isDemo = isDemoRequestUser(user);
+  const isDemoSyntheticVehicle = isDemo && id.startsWith('demo_veh_');
+  const vehicle = isDemoSyntheticVehicle ? null : await db.getVehicleById(id);
+  if (!isDemoSyntheticVehicle && !vehicle) return res.status(404).json({ error: 'Vehicle not found' });
+
+  // Access control: Only verified owner can manage drivers
+  if (vehicle && vehicle.verifiedOwnerId !== user.id) {
+    return res.status(403).json({ error: 'Only the verified vehicle owner can manage driver access.' });
+  }
+
+  if (isDemo) {
+    return res.json({ success: true, isDemo: true, message: `Driver access updated (${action})` });
+  }
+
+  const success = await db.updateDriverStatus(driverId, action as any, vehicle!.id);
   if (!success) {
     return res.status(404).json({ error: 'Driver record not found or update failed' });
   }
@@ -778,7 +1126,7 @@ apiRouter.post('/vehicles/:id/drivers/:driverId/:action', authenticateUser, asyn
     actionType: `DRIVER_${action.toUpperCase()}`,
     targetId: driverId,
     targetType: 'vehicle_driver',
-    detailsJson: { vehicleId: vehicle.id, plate: vehicle.plateDisplay },
+    detailsJson: { vehicleId: vehicle!.id, plate: vehicle!.plateDisplay },
   });
 
   return res.json({ success: true, message: `Driver access updated (${action})` });
@@ -789,23 +1137,41 @@ apiRouter.post('/vehicles/:id/trusted-contacts', authenticateUser, async (req: A
   const user = req.user!;
   const { id } = req.params;
 
-  const vehicle = await db.getVehicleById(id);
-  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found' });
+  const isDemo = isDemoRequestUser(user);
+  const isDemoSyntheticVehicle = isDemo && id.startsWith('demo_veh_');
+  const vehicle = isDemoSyntheticVehicle ? null : await db.getVehicleById(id);
+  if (!isDemoSyntheticVehicle && !vehicle) return res.status(404).json({ error: 'Vehicle not found' });
 
-  if (vehicle.verifiedOwnerId !== user.id) {
+  if (vehicle && vehicle.verifiedOwnerId !== user.id) {
     return res.status(403).json({ error: 'Only the verified owner can add trusted contacts' });
   }
 
-  const { name, phone, relationship, consentGiven } = req.body;
-  if (!name || !phone || !consentGiven) {
+  const { name, phone, relationship, consentGiven } = req.body || {};
+  if (typeof name !== 'string' || !name.trim() || typeof phone !== 'string' || !phone.trim() || consentGiven !== true) {
     return res.status(400).json({ error: 'Name, phone, and contact consent are required' });
   }
 
+  if (isDemo) {
+    return res.json({
+      success: true,
+      isDemo: true,
+      trustedContact: {
+        id: `demo_tc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        vehicleId: id,
+        name: name.trim().slice(0, 100),
+        phone: phone.trim().slice(0, 255),
+        relationship: typeof relationship === 'string' && relationship.trim() ? relationship.trim().slice(0, 50) : 'Emergency Contact',
+        consentGiven: true,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  }
+
   const tc = await db.createTrustedContact({
-    vehicleId: vehicle.id,
-    name: name.trim(),
-    phone: phone.trim(),
-    relationship: relationship?.trim() || 'Emergency Contact',
+    vehicleId: vehicle!.id,
+    name: name.trim().slice(0, 100),
+    phone: phone.trim().slice(0, 255),
+    relationship: typeof relationship === 'string' && relationship.trim() ? relationship.trim().slice(0, 50) : 'Emergency Contact',
     consentGiven: true,
   });
 
@@ -817,11 +1183,17 @@ apiRouter.delete('/vehicles/:id/trusted-contacts/:tcId', authenticateUser, async
   const user = req.user!;
   const { id, tcId } = req.params;
 
-  const vehicle = await db.getVehicleById(id);
-  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found' });
+  const isDemo = isDemoRequestUser(user);
+  const isDemoSyntheticVehicle = isDemo && id.startsWith('demo_veh_');
+  const vehicle = isDemoSyntheticVehicle ? null : await db.getVehicleById(id);
+  if (!isDemoSyntheticVehicle && !vehicle) return res.status(404).json({ error: 'Vehicle not found' });
 
-  if (vehicle.verifiedOwnerId !== user.id) {
+  if (vehicle && vehicle.verifiedOwnerId !== user.id) {
     return res.status(403).json({ error: 'Only the verified owner can remove trusted contacts' });
+  }
+
+  if (isDemo) {
+    return res.json({ success: true, isDemo: true });
   }
 
   await db.deleteTrustedContact(tcId, id);
@@ -829,21 +1201,262 @@ apiRouter.delete('/vehicles/:id/trusted-contacts/:tcId', authenticateUser, async
 });
 
 // ============================================================================
-// 3. REPORTING (RULE 1, 2, 3, 8, 10)
+// 3. REPORTING (RULE 1, 2, 3, 8, 10) + ACCIDENT MULTI-TARGET DISPATCH
 // ============================================================================
 
+async function dispatchAccidentToTargets(params: {
+  sourceType: 'report' | 'map_hazard';
+  sourceId: string;
+  reporterId: string;
+  plateNormalized: string | null;
+  plateDisplay: string | null;
+  reportIdForDelivery: string | null;
+  ensureCommunityReportId?: () => Promise<string | null>;
+  ownerRecipientCount: number;
+  ownerQueuedUnclaimed: boolean;
+  alreadyNotifiedUserIds: Set<string>;
+  summaryText: string;
+  locationText?: string;
+}): Promise<AccidentDispatchSummary> {
+  const {
+    sourceType,
+    sourceId,
+    reporterId,
+    plateNormalized,
+    plateDisplay,
+    ensureCommunityReportId,
+    ownerRecipientCount,
+    alreadyNotifiedUserIds,
+    summaryText,
+    locationText,
+  } = params;
+  let reportIdForDelivery = params.reportIdForDelivery;
+
+  // 1. Target: Vehicle Owner, approved drivers & vehicle trusted contacts
+  let ownerStatus: 'delivered' | 'queued_unclaimed' | 'no_plate' = 'no_plate';
+  let ownerLabel = 'No vehicle plate entered (enter plate to also notify vehicle owner)';
+  let vehicleTrustedContactsCount = 0;
+
+  if (plateNormalized) {
+    const trustedVehicleContacts = await db.getTrustedContactsForPlate(plateNormalized);
+    vehicleTrustedContactsCount = trustedVehicleContacts.length;
+
+    for (const tc of trustedVehicleContacts) {
+      const matchedUser = await db.findUserByContactPhone(tc.phone);
+      let deliveredInApp = false;
+      if (matchedUser && reportIdForDelivery && !alreadyNotifiedUserIds.has(matchedUser.id)) {
+        await db.createDeliveryLog({
+          reportId: reportIdForDelivery,
+          channel: 'in_app',
+          recipientUserId: matchedUser.id,
+          status: 'delivered',
+          costPence: 0,
+        });
+        alreadyNotifiedUserIds.add(matchedUser.id);
+        deliveredInApp = true;
+      } else if (matchedUser && alreadyNotifiedUserIds.has(matchedUser.id)) {
+        deliveredInApp = true;
+      }
+
+      await db.createAccidentDispatch({
+        sourceType,
+        sourceId,
+        reporterId,
+        plateNormalized,
+        recipientGroup: 'owner',
+        recipientLabel: tc.name,
+        recipientTarget: tc.phone,
+        channel: deliveredInApp ? 'in_app+emergency_sms' : 'emergency_sms',
+        status: 'dispatched',
+        detailsJson: {
+          source: 'vehicle_trusted_contact',
+          relationship: tc.relationship,
+          deliveredInApp,
+        },
+      });
+    }
+
+    if (ownerRecipientCount > 0 || vehicleTrustedContactsCount > 0) {
+      ownerStatus = 'delivered';
+      const ownerParts: string[] = [];
+      if (ownerRecipientCount > 0) {
+        ownerParts.push(`${ownerRecipientCount} registered vehicle owner/driver account(s)`);
+      }
+      if (vehicleTrustedContactsCount > 0) {
+        ownerParts.push(`${vehicleTrustedContactsCount} vehicle emergency contact(s)`);
+      }
+      ownerLabel = `Notified ${ownerParts.join(' + ')} for ${plateDisplay || plateNormalized}`;
+    } else {
+      ownerStatus = 'queued_unclaimed';
+      ownerLabel = `${plateDisplay || plateNormalized} is unclaimed — emergency alert queued for owner`;
+    }
+
+    await db.createAccidentDispatch({
+      sourceType,
+      sourceId,
+      reporterId,
+      plateNormalized,
+      recipientGroup: 'owner',
+      recipientLabel: plateDisplay || plateNormalized,
+      recipientTarget: plateNormalized,
+      channel: ownerRecipientCount > 0 ? 'in_app' : 'queued_unclaimed',
+      status: ownerStatus,
+      detailsJson: {
+        ownerRecipientCount,
+        vehicleTrustedContactsCount,
+      },
+    });
+  } else {
+    await db.createAccidentDispatch({
+      sourceType,
+      sourceId,
+      reporterId,
+      plateNormalized: null,
+      recipientGroup: 'owner',
+      recipientLabel: 'No vehicle plate specified',
+      recipientTarget: null,
+      channel: 'none',
+      status: 'no_plate',
+      detailsJson: {},
+    });
+  }
+
+  // 2. Target: Contacts in reporter's "My Contacts"
+  const myContacts = await db.getEmergencyContacts(reporterId);
+  const dispatchedMyContacts: AccidentDispatchSummary['myContacts']['contacts'] = [];
+
+  for (const ec of myContacts) {
+    const matchedUser = await db.findUserByContactPhone(ec.phone);
+    let inAppDelivered = false;
+
+    if (matchedUser) {
+      if (!reportIdForDelivery && ensureCommunityReportId) {
+        reportIdForDelivery = await ensureCommunityReportId();
+      }
+      if (reportIdForDelivery && !alreadyNotifiedUserIds.has(matchedUser.id)) {
+        await db.createDeliveryLog({
+          reportId: reportIdForDelivery,
+          channel: 'in_app',
+          recipientUserId: matchedUser.id,
+          status: 'delivered',
+          costPence: 0,
+        });
+        alreadyNotifiedUserIds.add(matchedUser.id);
+        inAppDelivered = true;
+      } else if (alreadyNotifiedUserIds.has(matchedUser.id)) {
+        inAppDelivered = true;
+      }
+    }
+
+    await db.createAccidentDispatch({
+      sourceType,
+      sourceId,
+      reporterId,
+      plateNormalized,
+      recipientGroup: 'my_contacts',
+      recipientLabel: ec.name,
+      recipientTarget: ec.phone,
+      channel: inAppDelivered ? 'in_app+emergency_sms' : 'emergency_sms',
+      status: 'dispatched',
+      detailsJson: {
+        contactId: ec.id,
+        relationship: ec.relationship,
+        inAppDelivered,
+      },
+    });
+
+    dispatchedMyContacts.push({
+      id: ec.id,
+      name: ec.name,
+      phone: ec.phone,
+      relationship: ec.relationship,
+      inAppDelivered,
+    });
+  }
+
+  // 3. Target: Emergency Services (112 / 10111 / 10177)
+  const emergencyDispatch = await db.createAccidentDispatch({
+    sourceType,
+    sourceId,
+    reporterId,
+    plateNormalized,
+    recipientGroup: 'emergency',
+    recipientLabel: 'Emergency Services (112 / 10111 / 10177)',
+    recipientTarget: '112, 10111, 10177',
+    channel: 'emergency_dispatch',
+    status: 'dispatched',
+    detailsJson: {
+      summaryText,
+      locationText: locationText || '',
+    },
+  });
+
+  await db.createAuditLog({
+    actorId: reporterId,
+    actionType: 'ACCIDENT_EMERGENCY_DISPATCHED',
+    targetId: sourceId,
+    targetType: sourceType,
+    detailsJson: {
+      dispatchId: emergencyDispatch.id,
+      plateNormalized,
+      ownerStatus,
+      ownerRecipientCount,
+      myContactsCount: dispatchedMyContacts.length,
+    },
+  }).catch(() => {});
+
+  return {
+    isAccidentOrEmergency: true,
+    owner: {
+      status: ownerStatus,
+      count: ownerRecipientCount,
+      vehicleTrustedContactsCount,
+      label: ownerLabel,
+    },
+    myContacts: {
+      status: dispatchedMyContacts.length > 0 ? 'dispatched' : 'none_saved',
+      count: dispatchedMyContacts.length,
+      contacts: dispatchedMyContacts,
+      label:
+        dispatchedMyContacts.length > 0
+          ? `Dispatched to ${dispatchedMyContacts.length} saved contact(s) in My Contact`
+          : 'No saved contacts in My Contact yet (add in Profile → My Contact)',
+    },
+    emergency: {
+      status: 'dispatched',
+      hotlines: ['112', '10111', '10177'],
+      dispatchId: emergencyDispatch.id,
+      label: 'Emergency dispatch alert logged for 112 / 10111 / 10177',
+    },
+  };
+}
+
 // Create an anonymous report
-apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
-  const user = req.user!;
+apiRouter.post('/reports', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user;
+  if (!user || isDemoRequestUser(user)) {
+    return res.status(401).json({
+      error: 'Please log in first to submit a report.',
+      requiresLogin: true,
+    });
+  }
 
   const { plate, category, issueCode, issueTitle, customNote, location, photoUrl, idempotencyKey } =
-    req.body;
+    req.body || {};
 
-  if (!plate || !category || !issueCode || !issueTitle) {
+  if (
+    typeof plate !== 'string' ||
+    typeof category !== 'string' ||
+    typeof issueCode !== 'string' ||
+    typeof issueTitle !== 'string' ||
+    !plate.trim() ||
+    !issueCode.trim() ||
+    !issueTitle.trim()
+  ) {
     return res.status(400).json({ error: 'Plate, category, and issue selection are required' });
   }
 
-  const validCategories = ['vehicle_condition', 'driver_behaviour', 'road_violation'];
+  const validCategories = ['vehicle_condition', 'driver_behaviour', 'road_violation', 'emergency'];
   if (!validCategories.includes(category)) {
     return res.status(400).json({ error: 'Invalid category' });
   }
@@ -853,9 +1466,23 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
     return res.status(400).json({ error: 'Invalid plate number' });
   }
 
+  let safePhotoUrl = '';
+  if (photoUrl !== undefined && photoUrl !== null && photoUrl !== '') {
+    const photoCheck = sanitizeSafeMediaUrl(photoUrl, { allowDataImage: true });
+    if (!photoCheck.ok) {
+      return res.status(400).json({ error: photoCheck.error });
+    }
+    safePhotoUrl = photoCheck.value;
+  }
+
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim().slice(0, 100)
+      : undefined;
+
   // Idempotency check: if client sent an idempotencyKey that already exists
-  if (idempotencyKey) {
-    const existing = await db.getReportByIdempotencyKey(idempotencyKey);
+  if (cleanIdempotencyKey) {
+    const existing = await db.getReportByIdempotencyKey(cleanIdempotencyKey);
     if (existing) {
       return res.json({
         success: true,
@@ -877,7 +1504,7 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
 
   // Duplicate submission protection: prevent identical issue on same plate submitted within 15 minutes
   const fifteenMinutesAgo = new Date(Date.now() - 15 * 60000).toISOString();
-  const duplicateRecent = await db.getRecentDuplicateReport(norm, issueCode, fifteenMinutesAgo);
+  const duplicateRecent = await db.getRecentDuplicateReport(norm, issueCode.trim(), fifteenMinutesAgo);
   if (duplicateRecent) {
     return res.status(409).json({
       error: 'An identical alert for this vehicle was already received a few minutes ago.',
@@ -885,22 +1512,28 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
     });
   }
 
+  const cleanLocation = toIncidentArea(typeof location === 'string' ? location : '');
+  const cleanCustomNote = typeof customNote === 'string' ? customNote.trim().slice(0, 500) : '';
+  const cleanIssueCode = issueCode.trim().slice(0, 50);
+  const cleanIssueTitle = issueTitle.trim().slice(0, 150);
+
   // Create report in database (Strict privacy: reporterId stored in protected table only)
   const report = await db.createReport({
     plateNormalized: norm,
-    category,
-    issueCode,
-    issueTitle: issueTitle.trim(),
-    customNote: customNote ? customNote.trim().slice(0, 500) : '',
+    category: category as 'vehicle_condition' | 'driver_behaviour' | 'road_violation' | 'emergency',
+    issueCode: cleanIssueCode,
+    issueTitle: cleanIssueTitle,
+    customNote: cleanCustomNote,
     // Privacy: only the area/suburb is persisted, never the street-level place.
-    location: toIncidentArea(location),
-    photoUrl: photoUrl || '',
+    location: cleanLocation,
+    photoUrl: safePhotoUrl,
     reporterId: user.id,
-    idempotencyKey,
+    idempotencyKey: cleanIdempotencyKey,
   });
 
   // Delivery handling: Find all users whose registered plate or vehicle matches this report's number plate
   const targetUsers = await db.getUsersForPlate(norm);
+  const alreadyNotifiedUserIds = new Set<string>();
 
   let deliveryCount = 0;
   let queuedUnclaimed = false;
@@ -915,6 +1548,7 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
         status: 'delivered',
         costPence: 0,
       });
+      alreadyNotifiedUserIds.add(recipientUser.id);
       deliveryCount++;
 
       // SMS Delivery if recipient opted in and within spending limit (Rule 7)
@@ -955,6 +1589,24 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
     });
   }
 
+  let accidentDispatch: AccidentDispatchSummary | undefined;
+  const plateDisplay = formatDisplayPlate(plate);
+  if (category === 'emergency') {
+    accidentDispatch = await dispatchAccidentToTargets({
+      sourceType: 'report',
+      sourceId: report.id,
+      reporterId: user.id,
+      plateNormalized: norm,
+      plateDisplay,
+      reportIdForDelivery: report.id,
+      ownerRecipientCount: deliveryCount,
+      ownerQueuedUnclaimed: queuedUnclaimed,
+      alreadyNotifiedUserIds,
+      summaryText: cleanIssueTitle,
+      locationText: cleanLocation,
+    });
+  }
+
   // Audit log
   await db.createAuditLog({
     actorId: user.id,
@@ -967,18 +1619,24 @@ apiRouter.post('/reports', authenticateUser, async (req: AuthenticatedRequest, r
       issueCode,
       deliveriesRecorded: deliveryCount,
       queuedUnclaimed,
+      accidentDispatched: Boolean(accidentDispatch),
     },
   });
+
+  const statusMessage = accidentDispatch
+    ? `Emergency dispatch sent to: ${accidentDispatch.owner.label}; ${accidentDispatch.myContacts.label}; and ${accidentDispatch.emergency.label}.`
+    : queuedUnclaimed
+      ? `Recorded securely. ${plateDisplay} is not yet registered by an active driver on Driver Ping — the alert has been safely queued and will be delivered once registered.`
+      : `Delivered safely to ${deliveryCount} registered driver(s) in-app.`;
 
   return res.json({
     success: true,
     reportId: report.id,
-    plateDisplay: formatDisplayPlate(plate),
+    plateDisplay,
     deliveriesRecorded: deliveryCount,
     isQueuedUnclaimed: queuedUnclaimed,
-    statusMessage: queuedUnclaimed
-      ? `Recorded securely. ${formatDisplayPlate(plate)} is not yet registered by an active driver on Driver Ping — the alert has been safely queued and will be delivered once registered.`
-      : `Delivered safely to ${deliveryCount} registered driver(s) in-app.`,
+    statusMessage,
+    ...(accidentDispatch ? { accidentDispatch } : {}),
   });
 });
 
@@ -995,19 +1653,29 @@ apiRouter.get('/alerts', authenticateUser, async (req: AuthenticatedRequest, res
 apiRouter.post('/alerts/:id/action', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
   const { id } = req.params;
-  const { action, note, reason } = req.body;
+  const { action, note, reason } = req.body || {};
 
-  const report = await db.getReportById(id);
-  if (!report) return res.status(404).json({ error: 'Alert not found' });
+  const isDemo = isDemoRequestUser(user);
+  const isDemoSyntheticReport = isDemo && id.startsWith('demo_rep_');
+  const report = isDemoSyntheticReport ? null : await db.getReportById(id);
+  if (!isDemoSyntheticReport && !report) return res.status(404).json({ error: 'Alert not found' });
 
-  // Access control: Verify recipient owns or drives this vehicle, has registered plate, or is admin
-  const targetUsers = await db.getUsersForPlate(report.plateNormalized);
-  const isRecipient = targetUsers.some((u) => u.id === user.id);
-  const isAuthorized = isRecipient || user.role === 'admin';
+  // Access control: Verify recipient owns or drives this vehicle, received it via delivery_logs, or is admin
+  if (report) {
+    const [targetUsers, isDeliveryRecipient] = await Promise.all([
+      db.getUsersForPlate(report.plateNormalized),
+      db.hasDeliveryLogForUser(report.id, user.id),
+    ]);
+    const isRecipient = targetUsers.some((u) => u.id === user.id) || isDeliveryRecipient;
+    const isAuthorized = isRecipient || user.role === 'admin';
 
-  if (!isAuthorized) {
-    return res.status(403).json({ error: 'You are not authorized to update this vehicle alert' });
+    if (!isAuthorized) {
+      return res.status(403).json({ error: 'You are not authorized to update this vehicle alert' });
+    }
   }
+
+  const cleanNote = typeof note === 'string' && note.trim() ? note.trim().slice(0, 500) : undefined;
+  const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : undefined;
 
   let statusToSet: 'resolved' | 'dismissed' | 'disputed' | 'flagged_abuse' = 'resolved';
   let recipientActionNote: string | undefined;
@@ -1016,21 +1684,42 @@ apiRouter.post('/alerts/:id/action', authenticateUser, async (req: Authenticated
 
   if (action === 'resolve') {
     statusToSet = 'resolved';
-    recipientActionNote = note || 'Checked and read by driver.';
+    recipientActionNote = cleanNote || 'Checked and read by driver.';
   } else if (action === 'dismiss') {
     statusToSet = 'dismissed';
     recipientActionNote = 'Acknowledged and dismissed.';
   } else if (action === 'dispute') {
     statusToSet = 'disputed';
-    disputeReason = reason || 'Driver states observation is incorrect or invalid.';
+    disputeReason = cleanReason || 'Driver states observation is incorrect or invalid.';
   } else if (action === 'flag_abuse') {
     statusToSet = 'flagged_abuse';
-    abuseReason = reason || 'Marked as malicious harassment or false report.';
+    abuseReason = cleanReason || 'Marked as malicious harassment or false report.';
   } else {
     return res.status(400).json({ error: 'Invalid alert action' });
   }
 
-  await db.updateReportStatus(report.id, statusToSet, {
+  if (isDemo) {
+    const sanitizedReport = report
+      ? (({ reporterId: _r, idempotencyKey: _k, ...safe }) => ({
+          ...safe,
+          status: statusToSet,
+          recipientActionNote: recipientActionNote ?? safe.recipientActionNote,
+          disputeReason: disputeReason ?? safe.disputeReason,
+          abuseReason: abuseReason ?? safe.abuseReason,
+        }))(report)
+      : null;
+    return res.json({
+      success: true,
+      isDemo: true,
+      status: statusToSet,
+      recipientActionNote: recipientActionNote ?? null,
+      disputeReason: disputeReason ?? null,
+      abuseReason: abuseReason ?? null,
+      report: sanitizedReport,
+    });
+  }
+
+  await db.updateReportStatus(report!.id, statusToSet, {
     recipientActionNote,
     disputeReason,
     abuseReason,
@@ -1039,13 +1728,16 @@ apiRouter.post('/alerts/:id/action', authenticateUser, async (req: Authenticated
   await db.createAuditLog({
     actorId: user.id,
     actionType: `ALERT_${action.toUpperCase()}`,
-    targetId: report.id,
+    targetId: report!.id,
     targetType: 'report',
-    detailsJson: { action, reason: reason || note },
+    detailsJson: { action, reason: cleanReason || cleanNote },
   });
 
   const updatedReport = await db.getReportById(id);
-  return res.json({ success: true, status: statusToSet, report: updatedReport });
+  const sanitizedReport = updatedReport
+    ? (({ reporterId: _r, idempotencyKey: _k, ...safe }) => safe)(updatedReport)
+    : null;
+  return res.json({ success: true, status: statusToSet, report: sanitizedReport });
 });
 // 5. ADMIN AREA (RULE 9)
 
@@ -1059,13 +1751,24 @@ apiRouter.get('/admin/verifications', authenticateUser, requireAdmin, async (_re
 apiRouter.post('/admin/verifications/:id/review', authenticateUser, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const admin = req.user!;
   const { id } = req.params;
-  const { decision, notes } = req.body; // 'approved' or 'rejected'
+  const { decision, notes } = req.body || {}; // 'approved' or 'rejected'
 
   if (decision !== 'approved' && decision !== 'rejected') {
     return res.status(400).json({ error: 'Decision must be approved or rejected' });
   }
+  const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 500) : undefined;
 
-  const success = await db.reviewOwnershipVerification(id, admin.id, decision, notes);
+  if (isDemoRequestUser(admin)) {
+    if (!id.startsWith('demo_verif_')) {
+      const existingList = await db.getOwnershipVerificationsWithDetails();
+      if (!existingList.some((v) => v.id === id)) {
+        return res.status(404).json({ error: 'Verification submission not found' });
+      }
+    }
+    return res.json({ success: true, isDemo: true, message: `Verification ${decision}` });
+  }
+
+  const success = await db.reviewOwnershipVerification(id, admin.id, decision, cleanNotes);
   if (!success) {
     return res.status(404).json({ error: 'Verification submission not found' });
   }
@@ -1075,7 +1778,7 @@ apiRouter.post('/admin/verifications/:id/review', authenticateUser, requireAdmin
     actionType: `OWNERSHIP_DOC_${decision.toUpperCase()}`,
     targetId: id,
     targetType: 'ownership_verification',
-    detailsJson: { notes },
+    detailsJson: { notes: cleanNotes },
   });
 
   return res.json({ success: true, message: `Verification ${decision}` });
@@ -1091,10 +1794,21 @@ apiRouter.get('/admin/disputes-abuse', authenticateUser, requireAdmin, async (_r
 apiRouter.post('/admin/disputes-abuse/:id/action', authenticateUser, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const admin = req.user!;
   const { id } = req.params;
-  const { decision, notes } = req.body; // 'dismiss_flag', 'uphold_abuse', 'delete_report'
+  const { decision, notes } = req.body || {}; // 'dismiss_flag', 'uphold_abuse', 'delete_report'
 
-  const report = await db.getReportById(id);
-  if (!report) return res.status(404).json({ error: 'Report not found' });
+  if (decision !== 'dismiss_flag' && decision !== 'uphold_abuse' && decision !== 'delete_report') {
+    return res.status(400).json({ error: 'Invalid dispute decision.' });
+  }
+  const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 500) : undefined;
+
+  const isDemo = isDemoRequestUser(admin);
+  const isDemoSyntheticReport = isDemo && id.startsWith('demo_rep_');
+  const report = isDemoSyntheticReport ? null : await db.getReportById(id);
+  if (!isDemoSyntheticReport && !report) return res.status(404).json({ error: 'Report not found' });
+
+  if (isDemo) {
+    return res.json({ success: true, isDemo: true, message: 'Dispute action recorded' });
+  }
 
   let newStatus: 'received' | 'dismissed' = 'received';
   if (decision === 'dismiss_flag') {
@@ -1103,14 +1817,14 @@ apiRouter.post('/admin/disputes-abuse/:id/action', authenticateUser, requireAdmi
     newStatus = 'dismissed';
   }
 
-  await db.updateReportStatus(report.id, newStatus);
+  await db.updateReportStatus(report!.id, newStatus);
 
   await db.createAuditLog({
     actorId: admin.id,
     actionType: `ADMIN_DISPUTE_${decision.toUpperCase()}`,
-    targetId: report.id,
+    targetId: report!.id,
     targetType: 'report',
-    detailsJson: { decision, notes },
+    detailsJson: { decision, notes: cleanNotes },
   });
 
   return res.json({ success: true, message: 'Dispute action recorded' });
@@ -1138,22 +1852,33 @@ apiRouter.get('/ai/status', (_req: Request, res: Response) => {
 });
 
 // AI Assistant: Generate respectful, helpful vehicle observation ping note
-apiRouter.post('/ai/suggest-note', optionalAuth, async (req: Request, res: Response) => {
+apiRouter.post('/ai/suggest-note', aiRateLimiter, optionalAuth, async (req: Request, res: Response) => {
   try {
+    const authUser = (req as AuthenticatedRequest).user;
+    if (!authUser || isDemoRequestUser(authUser)) {
+      return res.status(401).json({
+        error: 'Please log in first to use AI features.',
+        requiresLogin: true,
+      });
+    }
+
     if (!isGeminiConfigured()) {
       return res.status(503).json({ error: 'Gemini API key is not configured.' });
     }
 
-    const { issueTitle, category, rawNote } = req.body;
-    if (!issueTitle && !rawNote) {
+    const { issueTitle, category, rawNote } = req.body || {};
+    const safeTitle = typeof issueTitle === 'string' ? issueTitle.trim().slice(0, 150) : '';
+    const safeCategory = typeof category === 'string' ? category.trim().slice(0, 50) : '';
+    const safeRawNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 500) : '';
+    if (!safeTitle && !safeRawNote) {
       return res.status(400).json({ error: 'Please provide issueTitle or rawNote.' });
     }
 
     const prompt = `You are an AI driver assistant for Driver Ping South Africa.
 A driver observed a condition on another vehicle and wants to send a helpful, polite, anonymous SMS/in-app alert to the driver.
-Issue Category: ${category || 'vehicle_condition'}
-Issue Type: ${issueTitle || 'Vehicle condition'}
-User's rough observation note: "${rawNote || ''}"
+Issue Category: ${safeCategory || 'vehicle_condition'}
+Issue Type: ${safeTitle || 'Vehicle condition'}
+User's rough observation note: "${safeRawNote}"
 
 Generate a polite, clear, and concise message (maximum 1-2 short sentences, under 140 characters, friendly tone suitable for South African road safety).
 Do not include quotation marks, hashtags, or pleasantries like "Hi there". Just the alert note text.`;
@@ -1164,13 +1889,13 @@ Do not include quotation marks, hashtags, or pleasantries like "Hi there". Just 
 
     const suggestedNote = text.trim();
 
-    // Log AI action to Supabase audit_logs
+    // Log AI action to audit_logs for real accounts only
     await db.createAuditLog({
-      actorId: (req as AuthenticatedRequest).user?.id || null,
+      actorId: authUser.id,
       actionType: 'AI_NOTE_SUGGESTED',
       targetId: null,
       targetType: 'ai_engine',
-      detailsJson: { category, issueTitle, modelUsed },
+      detailsJson: { category: safeCategory, issueTitle: safeTitle, modelUsed },
     }).catch(() => {});
 
     return res.json({ success: true, suggestedNote, modelUsed });
@@ -1181,23 +1906,34 @@ Do not include quotation marks, hashtags, or pleasantries like "Hi there". Just 
 });
 
 // AI Assistant: Multimodal Plate Recognition & Hazard Extraction from photo
-apiRouter.post('/ai/extract-plate', optionalAuth, async (req: Request, res: Response) => {
+apiRouter.post('/ai/extract-plate', aiRateLimiter, optionalAuth, async (req: Request, res: Response) => {
   try {
+    const authUser = (req as AuthenticatedRequest).user;
+    if (!authUser || isDemoRequestUser(authUser)) {
+      return res.status(401).json({
+        error: 'Please log in first to use AI plate scanning.',
+        requiresLogin: true,
+      });
+    }
+
     if (!isGeminiConfigured()) {
       return res.status(503).json({ error: 'Gemini API key is not configured.' });
     }
 
-    const { photoBase64 } = req.body;
-    if (!photoBase64 || typeof photoBase64 !== 'string') {
-      return res.status(400).json({ error: 'Photo base64 data is required.' });
+    const { photoBase64 } = req.body || {};
+    if (!photoBase64 || typeof photoBase64 !== 'string' || photoBase64.length > 15_000_000) {
+      return res.status(400).json({ error: 'Valid photo base64 data under 15MB is required.' });
     }
 
-    // Strip data URL header if present (e.g. data:image/jpeg;base64,...)
+    // Strip data URL header if present and restrict to supported raster image MIME types
     let mimeType = 'image/jpeg';
     let base64Data = photoBase64;
-    const match = photoBase64.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.+)$/);
-    if (match) {
-      mimeType = match[1];
+    if (photoBase64.startsWith('data:')) {
+      const match = photoBase64.match(/^data:(image\/(?:png|jpe?g|webp|gif|heic|heif));base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!match) {
+        return res.status(400).json({ error: 'Unsupported image format. Please upload PNG, JPEG, WEBP, GIF, or HEIC.' });
+      }
+      mimeType = match[1].toLowerCase();
       base64Data = match[2];
     }
 
@@ -1213,7 +1949,7 @@ Work strictly in TWO ORDERED STAGES. Never read the registration characters befo
 
 STAGE 1 - Find and classify the plate:
 1. Locate the licence plate (front or rear) in the image. If no plate is legible at all, set plateVisible to false and leave the other fields empty.
-2. Read the province / issuing mark printed on the plate and map it to one of: GP (Gauteng), WC (Western Cape - shown as CA, CAA..., CY), KZN (KwaZulu-Natal - shown as ND, NP, NU, NUR, NT), EC (Eastern Cape - shown as CB, CBB), FS (Free State), MP (Mpumalanga), LP (Limpopo - shown as L), NW (North West), NC (Northern Cape).
+2. Read the province / issuing mark printed on the plate and map it to one of: GP (Gauteng), WC (Western Cape - shown as CA, CAA..., CY), KZN (KwaZulu-Natal - shown as ZN, ND, NP, NU, NUR, NT), EC (Eastern Cape - shown as CB, CBB), FS (Free State), MP (Mpumalanga), LP (Limpopo - shown as L), NW (North West), NC (Northern Cape).
 3. Classify the plate type: "standard" (regular provincial series such as "CF 10 VD GP" or "CA 812-482"), "personalised" (custom word/letter combination), "government" (government or municipal series), "diplomatic" (CD / diplomatic corps), "dealer" (dealer or trade plate), otherwise "unknown".
 
 STAGE 2 - Only now read the unique registration number:
@@ -1291,9 +2027,9 @@ Finally, if a vehicle defect or hazard is clearly visible (broken light, flat ty
       });
     }
 
-    // Log AI OCR action to Supabase audit_logs
+    // Log AI OCR action to audit_logs for real accounts only
     await db.createAuditLog({
-      actorId: (req as AuthenticatedRequest).user?.id || null,
+      actorId: authUser.id,
       actionType: 'AI_OCR_PLATE_EXTRACTED',
       targetId: data.fullPlate || null,
       targetType: 'license_plate',
@@ -1341,14 +2077,43 @@ apiRouter.get('/map/geocode', async (req: Request, res: Response) => {
   }
 });
 
+apiRouter.get('/map/snap', async (req: Request, res: Response) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180
+    ) {
+      return res.status(400).json({ error: 'Valid lat and lon query parameters are required.' });
+    }
+    const snap = await snapPointToRoad(lat, lon);
+    return res.json(snap);
+  } catch (error: any) {
+    return res.status(500).json({ error: error?.message || 'Road snapping failed.' });
+  }
+});
+
 apiRouter.get('/map/reverse', async (req: Request, res: Response) => {
   try {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180
+    ) {
       return res.status(400).json({ error: 'Valid lat and lon query parameters are required.' });
     }
-    const place = await reverseGeocodePoint(lat, lon);
+    const snapToRoad = req.query.snap === '1' || req.query.snap === 'true';
+    const place = await reverseGeocodePoint(lat, lon, { snapToRoad });
     return res.json({ place });
   } catch (error: any) {
     return res.status(500).json({ error: error?.message || 'Reverse geocoding failed.' });
@@ -1439,14 +2204,30 @@ apiRouter.get('/map/hazards', optionalAuth, async (req: Request, res: Response) 
 
 apiRouter.post('/map/hazards', optionalAuth, async (req: Request, res: Response) => {
   try {
-    const { kind, title, description, area, province, lat, lon, severity, imageUrl } = req.body || {};
+    const authUser = (req as AuthenticatedRequest).user;
+    if (!authUser || isDemoRequestUser(authUser)) {
+      return res.status(401).json({
+        error: 'Please log in first to publish a road incident report.',
+        requiresLogin: true,
+      });
+    }
+    const reporterId = authUser.id;
+
+    const { kind, title, description, area, province, lat, lon, severity, imageUrl, plate } = req.body || {};
     const validKinds: HazardKind[] = ['pothole', 'accident', 'traffic', 'alert'];
     if (!validKinds.includes(kind)) {
       return res.status(400).json({ error: 'Invalid hazard kind.' });
     }
     const parsedLat = Number(lat);
     const parsedLon = Number(lon);
-    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLon)) {
+    if (
+      !Number.isFinite(parsedLat) ||
+      !Number.isFinite(parsedLon) ||
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLon < -180 ||
+      parsedLon > 180
+    ) {
       return res.status(400).json({ error: 'Valid latitude and longitude are required.' });
     }
     if (!title || typeof title !== 'string' || title.trim().length < 2) {
@@ -1454,30 +2235,42 @@ apiRouter.post('/map/hazards', optionalAuth, async (req: Request, res: Response)
     }
 
     let safeImageUrl: string | null = null;
-    if (typeof imageUrl === 'string' && imageUrl.trim()) {
-      const trimmedImage = imageUrl.trim();
-      const isValidImagePrefix =
-        trimmedImage.startsWith('data:image/') ||
-        trimmedImage.startsWith('https://') ||
-        trimmedImage.startsWith('http://');
-      if (!isValidImagePrefix) {
-        return res.status(400).json({ error: 'Invalid image format.' });
+    if (imageUrl !== undefined && imageUrl !== null && imageUrl !== '') {
+      const imageCheck = sanitizeSafeMediaUrl(imageUrl, { allowDataImage: true, maxLength: 3_500_000 });
+      if (!imageCheck.ok) {
+        return res.status(400).json({ error: imageCheck.error });
       }
-      if (trimmedImage.length > 3_500_000) {
-        return res.status(400).json({ error: 'Image is too large. Please choose a smaller photo.' });
-      }
-      safeImageUrl = trimmedImage;
+      safeImageUrl = imageCheck.value || null;
     }
 
-    const reporterId = (req as AuthenticatedRequest).user?.id || null;
+    const roadSnap = await snapPointToRoad(parsedLat, parsedLon);
+    const snappedLat = roadSnap.lat;
+    const snappedLon = roadSnap.lon;
+
+    const rawArea = typeof area === 'string' ? area.trim() : '';
+    const areaIsBareCoords = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(rawArea);
+    let resolvedArea = rawArea;
+    if (!resolvedArea || areaIsBareCoords) {
+      const revPlace = await reverseGeocodePoint(snappedLat, snappedLon, { snapToRoad: false }).catch(
+        () => null
+      );
+      resolvedArea =
+        revPlace?.streetLabel ||
+        revPlace?.label ||
+        revPlace?.shortLabel ||
+        roadSnap.roadName ||
+        rawArea ||
+        `${snappedLat.toFixed(5)}, ${snappedLon.toFixed(5)}`;
+    }
+
     const hazard = await db.createMapHazard({
       kind,
       title,
-      description,
-      area,
-      province,
-      lat: parsedLat,
-      lon: parsedLon,
+      description: typeof description === 'string' ? description : undefined,
+      area: resolvedArea,
+      province: typeof province === 'string' ? province : undefined,
+      lat: snappedLat,
+      lon: snappedLon,
       severity: severity === 'low' || severity === 'high' ? severity : 'medium',
       imageUrl: safeImageUrl,
       reporterId,
@@ -1488,10 +2281,104 @@ apiRouter.post('/map/hazards', optionalAuth, async (req: Request, res: Response)
       actionType: 'MAP_HAZARD_PINNED',
       targetId: hazard.id,
       targetType: 'map_hazard',
-      detailsJson: { kind: hazard.kind, area: hazard.area, province: hazard.province },
+      detailsJson: {
+        kind: hazard.kind,
+        area: hazard.area,
+        province: hazard.province,
+        snappedToRoad: roadSnap.snapped,
+      },
     }).catch(() => {});
 
-    return res.status(201).json({ success: true, hazard });
+    let accidentDispatch: AccidentDispatchSummary | undefined;
+    if (kind === 'accident') {
+      const cleanPlateInput = typeof plate === 'string' ? plate.trim() : '';
+      const plateNorm = cleanPlateInput ? normalizePlate(cleanPlateInput) : '';
+      const hasValidPlate = plateNorm.length >= 2 && plateNorm.length <= 14;
+      const plateDisplay = hasValidPlate ? formatDisplayPlate(cleanPlateInput) : null;
+      const areaOnly = toIncidentArea(typeof area === 'string' ? area : hazard.area);
+
+      let linkedReportId: string | null = null;
+      const alreadyNotifiedUserIds = new Set<string>();
+      let ownerDeliveryCount = 0;
+      let ownerQueuedUnclaimed = false;
+
+      if (hasValidPlate) {
+        const linkedReport = await db.createReport({
+          plateNormalized: plateNorm,
+          category: 'emergency',
+          issueCode: 'sos_crash_collision',
+          issueTitle: `[COMMUNITY ACCIDENT] ${hazard.title}`.slice(0, 150),
+          customNote: typeof description === 'string' ? description.trim().slice(0, 500) : '',
+          location: areaOnly,
+          photoUrl: safeImageUrl || '',
+          reporterId,
+          idempotencyKey: `hz_rep_${hazard.id}`,
+        });
+        linkedReportId = linkedReport.id;
+
+        const targetUsers = await db.getUsersForPlate(plateNorm);
+        if (targetUsers.length > 0) {
+          for (const recipientUser of targetUsers) {
+            await db.createDeliveryLog({
+              reportId: linkedReport.id,
+              channel: 'in_app',
+              recipientUserId: recipientUser.id,
+              status: 'delivered',
+              costPence: 0,
+            });
+            alreadyNotifiedUserIds.add(recipientUser.id);
+            ownerDeliveryCount++;
+          }
+        } else {
+          ownerQueuedUnclaimed = true;
+          await db.createDeliveryLog({
+            reportId: linkedReport.id,
+            channel: 'in_app',
+            recipientUserId: null,
+            status: 'queued_unclaimed',
+            costPence: 0,
+          });
+        }
+      }
+
+      const ensureCommunityReportId = async (): Promise<string | null> => {
+        if (linkedReportId) return linkedReportId;
+        const communityReport = await db.createReport({
+          plateNormalized: 'COMMUNITY-SOS',
+          category: 'emergency',
+          issueCode: 'sos_crash_collision',
+          issueTitle: `[EMERGENCY ACCIDENT ALERT] ${hazard.title}`.slice(0, 150),
+          customNote: typeof description === 'string' ? description.trim().slice(0, 500) : '',
+          location: areaOnly,
+          photoUrl: safeImageUrl || '',
+          reporterId,
+          idempotencyKey: `hz_comm_rep_${hazard.id}`,
+        });
+        linkedReportId = communityReport.id;
+        return linkedReportId;
+      };
+
+      accidentDispatch = await dispatchAccidentToTargets({
+        sourceType: 'map_hazard',
+        sourceId: hazard.id,
+        reporterId,
+        plateNormalized: hasValidPlate ? plateNorm : null,
+        plateDisplay,
+        reportIdForDelivery: linkedReportId,
+        ensureCommunityReportId,
+        ownerRecipientCount: ownerDeliveryCount,
+        ownerQueuedUnclaimed,
+        alreadyNotifiedUserIds,
+        summaryText: hazard.title,
+        locationText: areaOnly,
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      hazard,
+      ...(accidentDispatch ? { accidentDispatch } : {}),
+    });
   } catch (error: any) {
     return res.status(500).json({ error: error?.message || 'Failed to save hazard pin.' });
   }
@@ -1503,6 +2390,22 @@ apiRouter.delete('/map/hazards/:id', authenticateUser, async (req: Authenticated
     const hazardId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!hazardId) {
       return res.status(400).json({ error: 'Valid report ID is required.' });
+    }
+
+    if (isDemoRequestUser(user)) {
+      if (hazardId.startsWith('demo_hz_')) {
+        return res.json({ success: true, isDemo: true, deletedId: hazardId });
+      }
+      const raw = await db.getRawMapHazardById(hazardId, user.id);
+      if (!raw) {
+        return res.status(404).json({ error: 'Report not found.' });
+      }
+      if (!raw.reporterId || raw.reporterId !== user.id) {
+        return res.status(403).json({
+          error: 'Only the main reporter is allowed to delete this report.',
+        });
+      }
+      return res.json({ success: true, isDemo: true, deletedId: hazardId });
     }
 
     const result = await db.deleteMapHazardByReporter(hazardId, user.id);
@@ -1529,8 +2432,23 @@ apiRouter.delete('/map/hazards/:id', authenticateUser, async (req: Authenticated
   }
 });
 
-apiRouter.post('/map/hazards/:id/confirm', async (req: Request, res: Response) => {
+apiRouter.post('/map/hazards/:id/confirm', optionalAuth, async (req: Request, res: Response) => {
   try {
+    const authUser = (req as AuthenticatedRequest).user;
+    if (isDemoRequestUser(authUser)) {
+      const preview = await db.previewDemoHazardAnalysisVote(
+        req.params.id,
+        'unsolved',
+        req.body?.currentVote,
+        authUser!.id,
+        req.body?.currentHazard
+      );
+      if (!preview) {
+        return res.status(404).json({ error: 'Hazard pin not found.' });
+      }
+      return res.json({ success: true, isDemo: true, hazard: preview.hazard });
+    }
+
     const updated = await db.confirmMapHazard(req.params.id);
     if (!updated) {
       return res.status(404).json({ error: 'Hazard pin not found.' });
@@ -1547,7 +2465,28 @@ apiRouter.post('/map/hazards/:id/analysis', optionalAuth, async (req: Request, r
     if (status !== 'unsolved' && status !== 'being_solved' && status !== 'false_report') {
       return res.status(400).json({ error: 'Invalid status. Expected unsolved, being_solved, or false_report.' });
     }
-    const authUserId = (req as AuthenticatedRequest).user?.id || null;
+    const authUser = (req as AuthenticatedRequest).user;
+    const authUserId = authUser?.id || null;
+
+    if (isDemoRequestUser(authUser)) {
+      const preview = await db.previewDemoHazardAnalysisVote(
+        req.params.id,
+        status,
+        req.body?.currentVote,
+        authUserId,
+        req.body?.currentHazard
+      );
+      if (!preview) {
+        return res.status(404).json({ error: 'Hazard pin not found.' });
+      }
+      return res.json({
+        success: true,
+        isDemo: true,
+        userVote: preview.userVote,
+        hazard: preview.hazard,
+      });
+    }
+
     const rawVoterId = typeof req.body?.voterId === 'string' ? req.body.voterId.trim().slice(0, 64) : '';
     const voterKey = authUserId
       ? `user:${authUserId}`

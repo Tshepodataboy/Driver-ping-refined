@@ -39,11 +39,10 @@ function normalizeSelection(val: any): HazardVoteSelection {
     };
   }
   if (val && typeof val === 'object') {
-    return {
-      unsolved: Boolean(val.unsolved),
-      false_report: Boolean(val.false_report),
-      being_solved: Boolean(val.being_solved),
-    };
+    const unsolved = Boolean(val.unsolved);
+    const false_report = !unsolved && Boolean(val.false_report);
+    const being_solved = !unsolved && !false_report && Boolean(val.being_solved);
+    return { unsolved, false_report, being_solved };
   }
   return { ...EMPTY_HAZARD_VOTE };
 }

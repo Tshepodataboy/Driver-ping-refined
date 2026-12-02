@@ -9,6 +9,7 @@ import { ReportCategory } from '../types/index.js';
  */
 export interface ReportDraft {
   id: string;
+  draftType?: 'vehicle';
   step: 1 | 2 | 3;
   provinceCode: string;
   plateNumber: string;
@@ -22,15 +23,36 @@ export interface ReportDraft {
   updatedAt: number;
 }
 
+export interface CommunityDraft {
+  id: string;
+  draftType: 'community';
+  kind: 'pothole' | 'accident' | 'alert';
+  otherType: string;
+  title: string;
+  description: string;
+  area: string;
+  province: string;
+  lat: number | null;
+  lon: number | null;
+  imageUrl: string | null;
+  updatedAt: number;
+}
+
+export type AnyDraft = ReportDraft | CommunityDraft;
+
+export function isCommunityDraft(draft: AnyDraft): draft is CommunityDraft {
+  return draft.draftType === 'community';
+}
+
 const STORAGE_KEY = 'driver_ping_report_drafts_v1';
 const MAX_DRAFTS = 20;
 
 export const createDraftId = () =>
   `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-function isValidDraft(value: unknown): value is ReportDraft {
+function isValidDraft(value: unknown): value is AnyDraft {
   if (!value || typeof value !== 'object') return false;
-  const draft = value as ReportDraft;
+  const draft = value as Partial<AnyDraft>;
   return typeof draft.id === 'string' && typeof draft.updatedAt === 'number';
 }
 
@@ -40,7 +62,7 @@ function notifyDraftsChanged(): void {
   }
 }
 
-function persist(drafts: ReportDraft[]): void {
+function persist(drafts: AnyDraft[]): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
@@ -50,7 +72,13 @@ function persist(drafts: ReportDraft[]): void {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify(drafts.map((draft) => ({ ...draft, photo: null })))
+        JSON.stringify(
+          drafts.map((draft) =>
+            isCommunityDraft(draft)
+              ? { ...draft, imageUrl: null }
+              : { ...draft, photo: null }
+          )
+        )
       );
       notifyDraftsChanged();
     } catch {
@@ -59,7 +87,7 @@ function persist(drafts: ReportDraft[]): void {
   }
 }
 
-export function loadDrafts(): ReportDraft[] {
+export function loadDrafts(): AnyDraft[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -74,7 +102,7 @@ export function loadDrafts(): ReportDraft[] {
   }
 }
 
-export function upsertDraft(draft: ReportDraft): void {
+export function upsertDraft(draft: AnyDraft): void {
   const others = loadDrafts().filter((item) => item.id !== draft.id);
   persist([draft, ...others].slice(0, MAX_DRAFTS));
 }
@@ -83,7 +111,17 @@ export function deleteDraft(id: string): void {
   persist(loadDrafts().filter((draft) => draft.id !== id));
 }
 
-export function draftHasProgress(draft: ReportDraft): boolean {
+export function draftHasProgress(draft: AnyDraft): boolean {
+  if (isCommunityDraft(draft)) {
+    return Boolean(
+      draft.otherType.trim() ||
+        draft.title.trim() ||
+        draft.description.trim() ||
+        draft.area.trim() ||
+        draft.imageUrl ||
+        (draft.lat !== null && draft.lon !== null)
+    );
+  }
   return Boolean(
     draft.plateNumber.trim() ||
       draft.plate.trim() ||
@@ -108,5 +146,21 @@ export function queueDraftResume(draft: ReportDraft): void {
 export function takePendingResumeDraft(): ReportDraft | null {
   const draft = pendingResumeDraft;
   pendingResumeDraft = null;
+  return draft;
+}
+
+// Community draft queued from the drafts list; HomeScreen opens LiveRouteMap with it.
+let pendingCommunityDraft: CommunityDraft | null = null;
+
+export function queueCommunityDraftResume(draft: CommunityDraft): void {
+  pendingCommunityDraft = draft;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('driver-ping-resume-community-draft'));
+  }
+}
+
+export function takePendingCommunityDraft(): CommunityDraft | null {
+  const draft = pendingCommunityDraft;
+  pendingCommunityDraft = null;
   return draft;
 }

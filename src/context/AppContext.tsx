@@ -6,9 +6,12 @@ import {
   ReportCategory,
   OwnershipVerificationItem,
   AuditLogItem,
+  EmergencyContactItem,
+  AccidentDispatchSummary,
 } from '../types/index.js';
+import { clearDemoSessionOverlay } from '../utils/demoSessionOverlay.js';
 
-export type TabKey = 'home' | 'vehicles' | 'report' | 'alerts' | 'profile' | 'admin' | 'settings' | 'landing';
+export type TabKey = 'home' | 'vehicles' | 'report' | 'alerts' | 'drafts' | 'profile' | 'admin' | 'settings' | 'landing';
 
 interface DemoAccount {
   id: string;
@@ -43,12 +46,16 @@ interface AppContextType {
   demoAccounts: DemoAccount[];
   isAuthModalOpen: boolean;
   setIsAuthModalOpen: (open: boolean) => void;
+  authPromptReason: string | null;
+  openAuthPrompt: (reason?: string | null) => void;
+  showOnboarding: boolean;
+  completeOnboarding: () => void;
   
   // Auth methods
   loginAsDemo: (userId?: string) => Promise<void>;
   loginWithEmail: (email: string, fullNameOrUserId?: string, mode?: 'signin' | 'signup', password?: string) => Promise<{ success: boolean; isNew?: boolean; user?: User; error?: string; requiresEmailConfirmation?: boolean; message?: string }>;
   requestOtp: (phone: string) => Promise<{ success: boolean; message: string; debugCode?: string; error?: string }>;
-  verifyOtp: (phone: string, code: string, fullName?: string) => Promise<{ success: boolean; error?: string }>;
+  verifyOtp: (phone: string, code: string, fullName?: string) => Promise<{ success: boolean; isNew?: boolean; error?: string }>;
   switchAccount: (userId: string) => Promise<void>;
   signOut: () => void;
   isLogoutConfirmOpen: boolean;
@@ -88,6 +95,15 @@ interface AppContextType {
   removeTrustedContact: (vehicleId: string, contactId: string) => Promise<{ success: boolean; error?: string }>;
   setDefaultVehicle: (vehicleId: string) => Promise<{ success: boolean; error?: string }>;
 
+  emergencyContacts: EmergencyContactItem[];
+  refreshEmergencyContacts: () => Promise<void>;
+  addEmergencyContact: (contact: { name: string; phone: string; relationship: string }) => Promise<{
+    success: boolean;
+    contact?: EmergencyContactItem;
+    error?: string;
+  }>;
+  removeEmergencyContact: (contactId: string) => Promise<{ success: boolean; error?: string }>;
+
   // Reporting actions
   submitReport: (reportData: {
     plate: string;
@@ -105,6 +121,7 @@ interface AppContextType {
     deliveriesRecorded?: number;
     isQueuedUnclaimed?: boolean;
     isDuplicatePrevented?: boolean;
+    accidentDispatch?: AccidentDispatchSummary;
     error?: string;
   }>;
 
@@ -129,23 +146,13 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [authToken, setAuthToken] = useState<string | null>(() => {
-    return typeof window !== 'undefined' ? localStorage.getItem('driver_ping_token') : null;
-  });
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string>('usr_alex_001');
   
-  // Track previousTab and restore activeTab from sessionStorage so navigation is never lost
+  // Track previousTab and always start on the Home page by default
   const [previousTab, setPreviousTab] = useState<TabKey>('home');
-  const [activeTab, setActiveTabState] = useState<TabKey>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = sessionStorage.getItem('driver_ping_active_tab') as TabKey;
-      if (saved && ['home', 'vehicles', 'report', 'alerts', 'profile', 'admin', 'settings'].includes(saved)) {
-        return saved;
-      }
-    }
-    return 'home';
-  });
+  const [activeTab, setActiveTabState] = useState<TabKey>('home');
 
   const [homeNavigationTick, setHomeNavigationTick] = useState<number>(0);
 
@@ -157,18 +164,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (tab === 'home') {
       setHomeNavigationTick((n) => n + 1);
     }
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('driver_ping_active_tab', tab);
-    }
   };
 
   const [reportCategoryPreset, setReportCategoryPreset] = useState<ReportCategory | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContactItem[]>([]);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isAuthModalOpen, setIsAuthModalOpenState] = useState<boolean>(false);
+  const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState<boolean>(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+
+  const setIsAuthModalOpen = (open: boolean) => {
+    setIsAuthModalOpenState(open);
+    if (!open) {
+      setAuthPromptReason(null);
+    }
+  };
+
+  const openAuthPrompt = (reason?: string | null) => {
+    setAuthPromptReason(reason || 'Please sign in or create an account first to continue.');
+    setIsAuthModalOpenState(true);
+  };
+
+  const ONBOARDING_PENDING_PREFIX = 'driver_ping_pending_onboarding_';
+  const ONBOARDING_DONE_PREFIX = 'driver_ping_onboarded_';
+
+  const triggerOnboardingIfNew = (loggedInUser: User, isNewAccount?: boolean) => {
+    if (!loggedInUser?.id || DEMO_USER_IDS.includes(loggedInUser.id)) {
+      setShowOnboarding(false);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        if (isNewAccount) {
+          localStorage.removeItem(`${ONBOARDING_DONE_PREFIX}${loggedInUser.id}`);
+          localStorage.setItem(`${ONBOARDING_PENDING_PREFIX}${loggedInUser.id}`, 'true');
+          setShowOnboarding(true);
+          return;
+        }
+        const pending = localStorage.getItem(`${ONBOARDING_PENDING_PREFIX}${loggedInUser.id}`) === 'true';
+        const done = localStorage.getItem(`${ONBOARDING_DONE_PREFIX}${loggedInUser.id}`) === 'true';
+        setShowOnboarding(pending && !done);
+        return;
+      } catch {
+        // Fallback to in-memory state if storage is unavailable
+      }
+    }
+
+    setShowOnboarding(Boolean(isNewAccount));
+  };
+
+  const completeOnboarding = () => {
+    if (user?.id && typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(`${ONBOARDING_PENDING_PREFIX}${user.id}`);
+        localStorage.setItem(`${ONBOARDING_DONE_PREFIX}${user.id}`, 'true');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    setShowOnboarding(false);
+    setActiveTab('home');
+  };
 
   // Theme is fixed to light: dark mode has been removed.
   const theme: 'dark' | 'light' = 'light';
@@ -196,22 +257,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const initSession = async () => {
     setIsLoading(true);
-    let token = authToken;
-
-    if (!token && typeof window !== 'undefined') {
-      token = localStorage.getItem('driver_ping_token');
-      if (token) {
-        setAuthToken(token);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('driver_ping_token');
+      } catch {
+        // Ignore storage errors
       }
     }
 
-    // If no token stored yet, auto-initialize with default demo driver (Alex Morgan)
+    const token = authToken;
     if (!token) {
       await loginAsDemo('usr_alex_001');
       return;
     }
 
-    // Validate existing token
+    // Validate existing in-memory token
     try {
       const meRes = await fetch('/api/auth/me', { headers: getHeaders(token) });
       if (meRes.ok) {
@@ -219,18 +279,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setUser(meData.user);
         setCurrentUserId(meData.user.id);
 
-        // If the logged in session belongs to a demo account, refresh demo info
         if (DEMO_USER_IDS.includes(meData.user.id)) {
           await loginAsDemo(meData.user.id);
         } else {
           await loadUserData(token);
         }
       } else {
-        // Token expired or invalid, reset session to default demo driver
         setAuthToken(null);
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('driver_ping_token');
-        }
         await loginAsDemo('usr_alex_001');
       }
     } catch (err) {
@@ -253,12 +308,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (contentType.includes('application/json')) {
         const demoData = await demoRes.json();
         if (demoRes.ok && demoData.token && demoData.user) {
+          clearDemoSessionOverlay();
           setAuthToken(demoData.token);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('driver_ping_token', demoData.token);
-          }
           setUser(demoData.user);
           setCurrentUserId(demoData.user.id);
+          setShowOnboarding(false);
           await loadUserData(demoData.token);
         } else {
           console.warn('Demo login failed:', demoData.error || 'Unknown error');
@@ -323,6 +377,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         setAlerts(uniqueAlerts);
       }
+
+      // 4. Get Personal Emergency Contacts
+      const contactsRes = await fetch('/api/user/contacts', { headers });
+      if (contactsRes.ok) {
+        const contactsData = await contactsRes.json();
+        setEmergencyContacts(Array.isArray(contactsData.contacts) ? contactsData.contacts : []);
+      }
     } catch (err) {
       console.error('Error loading user data', err);
     } finally {
@@ -363,6 +424,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const refreshEmergencyContacts = async () => {
+    if (!authToken) return;
+    try {
+      const res = await fetch('/api/user/contacts', { headers: getHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setEmergencyContacts(Array.isArray(data.contacts) ? data.contacts : []);
+      }
+    } catch (err) {
+      console.error('Failed to refresh emergency contacts', err);
+    }
+  };
+
+  const addEmergencyContact = async (contact: { name: string; phone: string; relationship: string }) => {
+    try {
+      const res = await fetch('/api/user/contacts', {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(contact),
+      });
+      const data = await res.json();
+      if (!res.ok) return { success: false, error: data.error || 'Failed to save contact' };
+      if (data.contact) {
+        setEmergencyContacts((prev) => [...prev, data.contact]);
+      } else if (!isDemoAccount) {
+        await refreshEmergencyContacts();
+      }
+      return { success: true, contact: data.contact };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error' };
+    }
+  };
+
+  const removeEmergencyContact = async (contactId: string) => {
+    try {
+      const res = await fetch(`/api/user/contacts/${encodeURIComponent(contactId)}`, {
+        method: 'DELETE',
+        headers: getHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, error: data.error || 'Failed to remove contact' };
+      setEmergencyContacts((prev) => prev.filter((c) => c.id !== contactId));
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error' };
+    }
+  };
+
   // Auth
   const loginWithEmail = async (
     email: string,
@@ -391,14 +500,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (!data.token || !data.user) return { success: false, error: 'Authentication response was incomplete. Please try again.' };
 
+      clearDemoSessionOverlay();
       setAuthToken(data.token);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('driver_ping_token', data.token);
-      }
       setCurrentUserId(data.user.id);
       setUser(data.user);
       // Close auth modal on successful signin or signup
       setIsAuthModalOpen(false);
+      triggerOnboardingIfNew(data.user, Boolean(data.isNew || mode === 'signup'));
       await loadUserData(data.token);
       fetchDemoAccounts();
       return { success: true, isNew: data.isNew, user: data.user };
@@ -438,16 +546,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (!res.ok) return { success: false, error: data.error || 'Verification failed' };
 
+      clearDemoSessionOverlay();
       setAuthToken(data.token);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('driver_ping_token', data.token);
-      }
       setCurrentUserId(data.user.id);
       setUser(data.user);
       setIsAuthModalOpen(false);
+      triggerOnboardingIfNew(data.user, Boolean(data.isNew));
       await loadUserData(data.token);
       fetchDemoAccounts();
-      return { success: true };
+      return { success: true, isNew: Boolean(data.isNew) };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error' };
     }
@@ -468,10 +575,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (res.ok && data.token) {
+        clearDemoSessionOverlay();
         setAuthToken(data.token);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('driver_ping_token', data.token);
-        }
         setUser(data.user);
         setCurrentUserId(data.user.id);
         await loadUserData(data.token);
@@ -492,7 +597,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const confirmSignOut = () => {
+    clearDemoSessionOverlay();
     setIsLogoutConfirmOpen(false);
+    setShowOnboarding(false);
     setAuthToken(null);
     if (typeof window !== 'undefined') {
       localStorage.removeItem('driver_ping_token');
@@ -501,6 +608,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setVehicles([]);
     setAlerts([]);
+    setEmergencyContacts([]);
     setActiveTab('home');
   };
 
@@ -540,7 +648,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       const resData = await res.json();
       if (!res.ok) return { success: false, error: resData.error || 'Failed to register vehicle' };
-      await refreshVehicles();
+      if (isDemoAccount || resData.isDemo) {
+        if (resData.frontendVehicle) {
+          const newVeh: Vehicle = resData.frontendVehicle;
+          setVehicles((prev) => {
+            if (prev.some((v) => v.plateNormalized === newVeh.plateNormalized)) {
+              return prev;
+            }
+            return [newVeh, ...prev];
+          });
+        }
+      } else {
+        await refreshVehicles();
+      }
       return { success: true, message: resData.message };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -565,7 +685,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           requiresUpgrade: data.requiresUpgrade,
         };
       }
-      await refreshVehicles();
+      if (isDemoAccount || data.isDemo) {
+        setVehicles((prev) =>
+          prev.map((v) =>
+            v.id === vehicleId ? { ...v, pendingOwnershipVerification: true } : v
+          )
+        );
+      } else {
+        await refreshVehicles();
+      }
       return { success: true, message: data.message };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -584,7 +712,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (!res.ok) return { success: false, error: data.error || 'Action failed' };
-      await refreshVehicles();
+      if (isDemoAccount || data.isDemo) {
+        const now = new Date().toISOString();
+        setVehicles((prev) =>
+          prev.map((v) => {
+            if (v.id !== vehicleId) return v;
+            const nextDrivers =
+              action === 'approve'
+                ? v.allDrivers.map((d) =>
+                    d.id === driverRecordId
+                      ? { ...d, status: 'approved' as const, approvedAt: now }
+                      : d
+                  )
+                : v.allDrivers.filter((d) => d.id !== driverRecordId);
+            return { ...v, allDrivers: nextDrivers };
+          })
+        );
+      } else {
+        await refreshVehicles();
+      }
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -603,7 +749,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (!res.ok) return { success: false, error: data.error || 'Failed to add contact' };
-      await refreshVehicles();
+      if (isDemoAccount || data.isDemo) {
+        if (data.trustedContact) {
+          setVehicles((prev) =>
+            prev.map((v) =>
+              v.id === vehicleId
+                ? { ...v, trustedContacts: [...v.trustedContacts, data.trustedContact] }
+                : v
+            )
+          );
+        }
+      } else {
+        await refreshVehicles();
+      }
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -616,8 +774,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         method: 'DELETE',
         headers: getHeaders(),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) return { success: false, error: 'Failed to delete contact' };
-      await refreshVehicles();
+      if (isDemoAccount || data.isDemo) {
+        setVehicles((prev) =>
+          prev.map((v) =>
+            v.id === vehicleId
+              ? { ...v, trustedContacts: v.trustedContacts.filter((tc) => tc.id !== contactId) }
+              : v
+          )
+        );
+      } else {
+        await refreshVehicles();
+      }
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -660,8 +829,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           isDuplicatePrevented: data.isDuplicatePrevented,
         };
       }
-      // If the report was for user's own car in demo, refresh alerts
-      refreshAlerts();
+      if (isDemoAccount || data.isDemo) {
+        if (data.syntheticAlert) {
+          setAlerts((prev) => [data.syntheticAlert, ...prev]);
+        }
+      } else {
+        // If the report was for user's own car, refresh alerts
+        refreshAlerts();
+      }
       return {
         success: true,
         message: data.message,
@@ -669,6 +844,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deliveriesRecorded: data.deliveriesRecorded,
         isQueuedUnclaimed: data.isQueuedUnclaimed,
         isDuplicatePrevented: data.isDuplicatePrevented,
+        accidentDispatch: data.accidentDispatch,
       };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -694,7 +870,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (!res.ok) return { success: false, error: data.error || 'Failed to update alert' };
-      await refreshAlerts();
+      if (isDemoAccount || data.isDemo) {
+        setAlerts((prev) =>
+          prev.map((a) =>
+            a.id === alertId
+              ? {
+                  ...a,
+                  status: data.status || a.status,
+                  recipientActionNote:
+                    data.recipientActionNote !== undefined ? data.recipientActionNote : a.recipientActionNote,
+                  disputeReason:
+                    data.disputeReason !== undefined ? data.disputeReason : a.disputeReason,
+                  abuseReason:
+                    data.abuseReason !== undefined ? data.abuseReason : a.abuseReason,
+                }
+              : a
+          )
+        );
+      } else {
+        await refreshAlerts();
+      }
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -805,6 +1000,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         demoAccounts,
         isAuthModalOpen,
         setIsAuthModalOpen,
+        authPromptReason,
+        openAuthPrompt,
+        showOnboarding,
+        completeOnboarding,
         loginAsDemo,
         loginWithEmail,
         requestOtp,
@@ -823,6 +1022,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addTrustedContact,
         removeTrustedContact,
         setDefaultVehicle,
+        emergencyContacts,
+        refreshEmergencyContacts,
+        addEmergencyContact,
+        removeEmergencyContact,
         submitReport,
         refreshAlerts,
         takeAlertAction,

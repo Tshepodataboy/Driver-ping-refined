@@ -62,7 +62,7 @@ export const PROVINCE_DEFAULT_PLATES: Record<string, string> = {
   EC: 'CBB 574 EC',
   FS: 'CAM 69 FS',
   GP: 'CF 10 VD GP',
-  KZN: 'NUR 18083',
+  KZN: 'BB 12 CD ZN',
   LP: 'BKS 214 L',
   MP: 'RGZ 191 MP',
   NC: 'BKK 973 NC',
@@ -80,7 +80,7 @@ export interface ProvinceCodeInfo {
 
 /**
  * Returns structural layout information for the province plate:
- * whether the immutable province code is a prefix (WC: CA, KZN: NUR) or suffix (GP, EC, FS, etc.)
+ * whether the immutable province code is a prefix (WC: CA) or suffix (GP, ZN, EC, FS, etc.)
  */
 export function getProvinceCodeInfo(provCode: string): ProvinceCodeInfo {
   const norm = normalizeProvinceCode(provCode);
@@ -88,7 +88,7 @@ export function getProvinceCodeInfo(provCode: string): ProvinceCodeInfo {
     case 'WC':
       return { norm, position: 'prefix', codeDisplay: 'CA', defaultRegistration: '232-577', samplePlaceholder: '232-577' };
     case 'KZN':
-      return { norm, position: 'prefix', codeDisplay: 'NUR', defaultRegistration: '18083', samplePlaceholder: '18083' };
+      return { norm, position: 'suffix', codeDisplay: 'ZN', defaultRegistration: 'BB 12 CD', samplePlaceholder: 'BB 12 CD' };
     case 'LP':
       return { norm, position: 'suffix', codeDisplay: 'L', defaultRegistration: 'BKS 214', samplePlaceholder: 'BKS 214' };
     case 'GP':
@@ -109,6 +109,36 @@ export function getProvinceCodeInfo(provCode: string): ProvinceCodeInfo {
 }
 
 /**
+ * Returns authentic Tailwind plate surface, border, and text color classes
+ * matching each South African province's license plate design.
+ */
+export function getProvincePlateChipClasses(provCode: string): string {
+  const norm = normalizeProvinceCode(provCode);
+  switch (norm) {
+    case 'GP':
+      return 'bg-gradient-to-b from-white to-[#edf3fd] border-[#1d3f9e] text-[#1d3f9e]';
+    case 'WC':
+      return 'bg-gradient-to-b from-white to-[#dfe5e9] border-[#222222] text-[#161616]';
+    case 'KZN':
+      return 'bg-gradient-to-r from-[#e3ecfb] via-white to-[#e3ecfb] border-[#1d3f9e] text-[#1d3f9e]';
+    case 'FS':
+      return 'bg-gradient-to-b from-[#bfe8cb] via-[#e8bd62] to-[#4fb277] border-[#34503f] text-[#161616]';
+    case 'NW':
+      return 'bg-gradient-to-b from-white via-[#e4f3d8] to-[#87cf87] border-[#4f724f] text-[#161616]';
+    case 'EC':
+      return 'bg-gradient-to-b from-white via-[#f3f5e4] to-[#e9d86c] border-[#555555] text-[#161616]';
+    case 'MP':
+      return 'bg-gradient-to-b from-white via-[#fdf2cb] to-[#d9eaf8] border-[#555555] text-[#161616]';
+    case 'LP':
+      return 'bg-gradient-to-b from-white to-[#d9dfe4] border-[#59606a] text-[#161616]';
+    case 'NC':
+      return 'bg-gradient-to-b from-white via-[#fffdf5] to-[#f0c864] border-[#2c7a46] text-[#1f6a35]';
+    default:
+      return 'bg-gradient-to-b from-white to-[#dfe5e9] border-[#222222] text-[#161616]';
+  }
+}
+
+/**
  * Ensures user input cannot tamper with or edit the province code.
  * Strips any province code suffix or prefix typed or pasted by the user.
  */
@@ -118,14 +148,17 @@ export function stripProvinceCodeFromInput(raw: string, provCode: string): strin
   let clean = raw.trim().toUpperCase().replace(/[^A-Z0-9 -]/g, '');
 
   if (info.position === 'prefix') {
-    // Strip leading code (e.g. CA or NUR)
+    // Strip leading code (e.g. CA)
     if (clean.startsWith(info.codeDisplay)) {
       clean = clean.substring(info.codeDisplay.length).trim();
     }
   } else {
-    // Strip trailing province code (e.g. GP, EC, etc.)
+    // Strip trailing province code (e.g. GP, ZN, EC, etc.)
     if (clean.endsWith(info.codeDisplay)) {
       clean = clean.substring(0, clean.length - info.codeDisplay.length).trim();
+    }
+    if (info.norm === 'KZN' && clean.endsWith('KZN')) {
+      clean = clean.substring(0, clean.length - 3).trim();
     }
     if (info.norm === 'LP' && clean.endsWith('LP')) {
       clean = clean.substring(0, clean.length - 2).trim();
@@ -520,7 +553,7 @@ export function ProvincialPlate({
       }
 
       /* =========================================================================
-         4. KWAZULU-NATAL (KZN) - Province Code NUR is Uneditable
+         4. KWAZULU-NATAL (KZN / ZN) - Province Code ZN is Uneditable
          ========================================================================= */
       case 'KZN': {
         return (
@@ -543,21 +576,21 @@ export function ProvincialPlate({
 
             {/* Registration Text in KZN Blue (#1d3f9e) */}
             <g fontFamily='Oswald, "Arial Narrow", Impact, sans-serif' fontWeight="600" fill="#1d3f9e">
-              {/* Uneditable KwaZulu-Natal Province Code */}
-              <text x="32" y="65" textLength="98" lengthAdjust="spacingAndGlyphs" fontSize="71.8">
-                NUR
-              </text>
-
               {/* Editable Registration Number */}
               {isGhost ? (
-                <text x="160" y="65" textLength="158" lengthAdjust="spacingAndGlyphs" fontSize="71.8" opacity="0.32">
-                  18083
+                <text x="20" y="65" textLength="215" lengthAdjust="spacingAndGlyphs" fontSize="68" opacity="0.32">
+                  BB 12 CD
                 </text>
               ) : (
-                <text x="160" y="65" textLength="158" lengthAdjust="spacingAndGlyphs" fontSize="71.8">
+                <text x="20" y="65" textLength="215" lengthAdjust="spacingAndGlyphs" fontSize="68">
                   {displayReg}
                 </text>
               )}
+
+              {/* Uneditable KwaZulu-Natal Province Code */}
+              <text x="262" y="65" textLength="60" lengthAdjust="spacingAndGlyphs" fontSize="68">
+                ZN
+              </text>
             </g>
 
             {/* Border */}
@@ -969,7 +1002,7 @@ export function InteractiveProvincialPlateInput({
     <div className="space-y-2.5">
       {/* The plate preview only appears once a registration has been entered */}
       {value.trim().length > 0 ? (
-        <div className={`overflow-hidden p-1.5 shadow-md ${dark ? 'rounded-2xl bg-[#131417] border border-white/10' : 'rounded-none bg-white/70 border border-gray-200/80'}`}>
+        <div className={`overflow-hidden p-1.5 shadow-sm rounded-2xl border ${dark ? 'bg-[#242426] border-white/10' : 'bg-white border-gray-200/90'}`}>
           <ProvincialPlate
             provinceCode={norm}
             plateText={value}
@@ -977,7 +1010,7 @@ export function InteractiveProvincialPlateInput({
           />
         </div>
       ) : (
-        <div className={`flex items-center justify-center gap-2 px-3 py-6 text-center text-[11px] font-semibold ${dark ? 'rounded-2xl bg-[#131417] border border-dashed border-white/15 text-white/40' : 'rounded-2xl bg-gray-50 border border-dashed border-gray-300 text-gray-400'}`}>
+        <div className={`flex items-center justify-center gap-2 px-3 py-6 text-center text-[11px] font-semibold rounded-2xl border border-dashed ${dark ? 'bg-[#242426] border-white/15 text-white/45' : 'bg-gray-100 border-gray-300 text-gray-500'}`}>
           <Lock className="w-3.5 h-3.5 shrink-0" />
           <span>No plate shown until a registration is entered</span>
         </div>
@@ -985,21 +1018,17 @@ export function InteractiveProvincialPlateInput({
 
       {/* Input Field with Locked Province Code */}
       <div className="space-y-1 relative">
-        <div className={`flex items-stretch rounded-2xl transition-all shadow-inner overflow-hidden ${
+        <div className={`flex items-stretch rounded-2xl transition-all overflow-hidden border ${
           dark
-            ? 'bg-[#131417] border border-white/10 focus-within:border-white/30 focus-within:bg-[#17181D] focus-within:ring-2 focus-within:ring-white/10'
-            : 'bg-gray-50 border-2 border-gray-300 focus-within:border-[#941329] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#941329]/20'
+            ? 'bg-[#242426] border-white/10 focus-within:border-white/40 focus-within:ring-2 focus-within:ring-white/25'
+            : 'bg-gray-100 border-gray-200/90 focus-within:border-gray-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-gray-950/15'
         }`}>
           {info.position === 'prefix' && (
             <div
-              className={`flex items-center gap-1.5 px-3.5 font-mono font-black text-sm tracking-wider uppercase select-none shrink-0 ${
-                dark
-                  ? 'bg-[#222428] text-white/90 border-r border-white/10'
-                  : 'bg-gray-200/90 text-gray-800 border-r-2 border-gray-300'
-              }`}
+              className={`flex items-center gap-1.5 px-3.5 font-['Oswald',sans-serif] font-semibold text-base tracking-wider uppercase select-none shrink-0 border-r-2 ${getProvincePlateChipClasses(norm)}`}
               title={`Province code (${info.codeDisplay}) cannot be edited`}
             >
-              <Lock className={`w-3.5 h-3.5 ${dark ? 'text-white/60' : 'text-gray-600'}`} />
+              <Lock className="w-3 h-3 opacity-75" />
               <span>{info.codeDisplay}</span>
             </div>
           )}
@@ -1013,7 +1042,7 @@ export function InteractiveProvincialPlateInput({
               maxLength={maxLength}
               autoFocus={autoFocus}
               className={`w-full text-center py-2.5 px-8 font-mono font-black text-lg tracking-widest uppercase focus:outline-none bg-transparent ${
-                dark ? 'text-white placeholder:text-white/30' : 'text-gray-900 placeholder:text-gray-400'
+                dark ? 'text-white placeholder:text-white/35' : 'text-gray-950 placeholder:text-gray-400'
               }`}
             />
 
@@ -1023,7 +1052,7 @@ export function InteractiveProvincialPlateInput({
                 type="button"
                 onClick={handleClear}
                 className={`absolute right-2 p-1 rounded-full transition-colors cursor-pointer ${
-                  dark ? 'text-white/40 hover:text-white hover:bg-white/10' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-200/60'
+                  dark ? 'text-white/45 hover:text-white hover:bg-white/10' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-200/70'
                 }`}
                 title="Clear plate number"
               >
@@ -1034,14 +1063,10 @@ export function InteractiveProvincialPlateInput({
 
           {info.position === 'suffix' && (
             <div
-              className={`flex items-center gap-1.5 px-3.5 font-mono font-black text-sm tracking-wider uppercase select-none shrink-0 ${
-                dark
-                  ? 'bg-[#222428] text-white/90 border-l border-white/10'
-                  : 'bg-gray-200/90 text-gray-800 border-l-2 border-gray-300'
-              }`}
+              className={`flex items-center gap-1.5 px-3.5 font-['Oswald',sans-serif] font-semibold text-base tracking-wider uppercase select-none shrink-0 border-l-2 ${getProvincePlateChipClasses(norm)}`}
               title={`Province code (${info.codeDisplay}) cannot be edited`}
             >
-              <Lock className={`w-3.5 h-3.5 ${dark ? 'text-white/60' : 'text-gray-600'}`} />
+              <Lock className="w-3 h-3 opacity-75" />
               <span>{info.codeDisplay}</span>
             </div>
           )}
@@ -1049,7 +1074,7 @@ export function InteractiveProvincialPlateInput({
 
         {/* Clear indication that province code cannot be edited */}
         <div className="flex items-center text-[11px] px-1 pt-0.5">
-          <span className={`flex items-center gap-1 font-semibold ${dark ? 'text-white/50' : 'text-gray-600'}`}>
+          <span className={`flex items-center gap-1 font-semibold ${dark ? 'text-white/50' : 'text-gray-500'}`}>
             <Lock className={`w-3 h-3 ${dark ? 'text-white/40' : 'text-gray-400'}`} />
             <span>Province code ({info.codeDisplay}) cannot be edited</span>
           </span>

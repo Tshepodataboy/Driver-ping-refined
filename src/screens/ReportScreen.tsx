@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext.js';
 import { CATEGORIES } from '../constants/issues.js';
-import { ReportCategory, IssueOption } from '../types/index.js';
+import { ReportCategory, IssueOption, AccidentDispatchSummary } from '../types/index.js';
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,6 +22,8 @@ import {
   Sparkles,
   Loader2,
   Save,
+  Phone,
+  Users,
 } from 'lucide-react';
 
 import { SA_PROVINCES, searchProvinces } from '../constants/provinces.js';
@@ -42,6 +44,7 @@ import {
   normalizeProvinceCode,
   formatFullProvincialPlate,
   stripProvinceCodeFromInput,
+  getProvincePlateChipClasses,
 } from '../components/ProvincialPlate.js';
 
 // Plate type options shown under the province pills. The AI scan selects the
@@ -66,16 +69,16 @@ function toAppProvinceCode(code: string): string {
 export function ReportScreen() {
   const {
     user,
+    authToken,
+    isDemoAccount,
     reportCategoryPreset,
     setReportCategoryPreset,
     setActiveTab,
     activeTab,
     submitReport,
-    setIsAuthModalOpen,
-    theme,
+    openAuthPrompt,
+    emergencyContacts,
   } = useApp();
-
-  const isDark = theme === 'dark';
 
   // Every visit starts a new report; unfinished attempts wait in the drafts list.
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -153,6 +156,7 @@ export function ReportScreen() {
     isQueuedUnclaimed?: boolean;
     isDuplicatePrevented?: boolean;
     statusMessage?: string;
+    accidentDispatch?: AccidentDispatchSummary;
   } | null>(null);
 
   // Idempotency key generated per session to prevent accidental double-submits
@@ -161,15 +165,32 @@ export function ReportScreen() {
   // Two-step plate scanning: 1. Identify province code -> 2. Auto-input unique number
   const scanPlateWithAi = async (imageDataUrl: string) => {
     if (!imageDataUrl) return;
+    if (!user || isDemoAccount || !authToken) {
+      const msg = 'Please log in first to use AI plate scanning.';
+      setAiNotice(msg);
+      openAuthPrompt('Please log in or create an account first to use AI plate scanning.');
+      return;
+    }
     setIsScanningPlate(true);
     setAiNotice(null);
     try {
       const res = await fetch('/api/ai/extract-plate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ photoBase64: imageDataUrl }),
       });
       const data = await res.json();
+
+      if (res.status === 401) {
+        const msg = data?.error || 'Please log in first to use AI plate scanning.';
+        setScanResult(null);
+        setAiNotice(msg);
+        openAuthPrompt(msg);
+        return;
+      }
 
       if (res.status === 503) {
         setScanResult(null);
@@ -241,18 +262,33 @@ export function ReportScreen() {
   };
 
   const handleAiScanPlate = async () => {
+    if (!user || isDemoAccount || !authToken) {
+      const msg = 'Please log in first to use AI plate scanning.';
+      setAiNotice(msg);
+      openAuthPrompt('Please log in or create an account first to use AI plate scanning.');
+      return;
+    }
     if (photoPreview) {
       await scanPlateWithAi(photoPreview);
     }
   };
 
   const handleAiSuggestNote = async () => {
+    if (!user || isDemoAccount || !authToken) {
+      const msg = 'Please log in first to use AI note suggestions.';
+      setAiNotice(msg);
+      openAuthPrompt('Please log in or create an account first to use AI note suggestions.');
+      return;
+    }
     setIsGeneratingNote(true);
     setAiNotice(null);
     try {
       const res = await fetch('/api/ai/suggest-note', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           issueTitle: isOther ? customOtherText : currentIssue?.title,
           category: selectedCategory,
@@ -260,6 +296,12 @@ export function ReportScreen() {
         }),
       });
       const data = await res.json();
+      if (res.status === 401) {
+        const msg = data?.error || 'Please log in first to use AI features.';
+        setAiNotice(msg);
+        openAuthPrompt(msg);
+        return;
+      }
       if (res.ok && data.suggestedNote) {
         setCustomNote(data.suggestedNote);
         setAiNotice('✓ Gemini drafted a polite road safety note');
@@ -304,10 +346,11 @@ export function ReportScreen() {
     setPlate(getCombinedPlate(plateNumber, code));
   };
 
-  const currentCategoryData = CATEGORIES.find((c) => c.id === selectedCategory)!;
+  const currentCategoryData = CATEGORIES.find((c) => c.id === selectedCategory) || CATEGORIES[0];
   const currentIssue = currentCategoryData.issues.find((i) => i.code === selectedIssueCode);
 
   const isOther = selectedIssueCode.startsWith('other_');
+  const isSos = selectedCategory === 'emergency';
 
   // Handle Photo selection with automatic client-side compression to prevent large payloads
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -354,15 +397,17 @@ export function ReportScreen() {
     e.target.value = '';
   };
 
-  // Submit Handler
+  // Submit Handler (final execution stage)
   const handleSubmit = async () => {
-    if (!user) {
-      setIsAuthModalOpen(true);
+    if (!plate.trim() || !selectedIssueCode) {
+      setError('Please fill in the license plate and selected issue');
       return;
     }
 
-    if (!plate.trim() || !selectedIssueCode) {
-      setError('Please fill in the license plate and selected issue');
+    if (!user || isDemoAccount) {
+      const msg = 'Please log in first to send this report.';
+      setError(msg);
+      openAuthPrompt('Please log in or create an account first to send your vehicle report.');
       return;
     }
 
@@ -393,6 +438,7 @@ export function ReportScreen() {
         isQueuedUnclaimed: res.isQueuedUnclaimed,
         isDuplicatePrevented: res.isDuplicatePrevented,
         statusMessage: res.statusMessage,
+        accidentDispatch: res.accidentDispatch,
       });
       setStep(4); // Success step
     } else {
@@ -588,14 +634,14 @@ export function ReportScreen() {
         return {
           title: 'Driver Behaviour',
           subtitle: 'Observe unsafe driving, speeding, tailgating, or illegal maneuvers',
-          badgeBg: 'bg-blue-500/10 border-blue-500/30 text-blue-200',
+          badgeBg: 'bg-blue-50 border-blue-200 text-blue-950',
           iconBg: 'bg-[#1e40af] text-white shadow-xs',
-          textAccent: 'text-[#60A5FA]',
-          pillBg: 'bg-blue-500/20 border-blue-400/40 text-blue-200',
+          textAccent: 'text-blue-600',
+          pillBg: 'bg-blue-50 border-blue-200 text-blue-800',
           outlineColor: '#2563eb',
-          outlineClass: 'ring-2 ring-[#2563eb] shadow-[0_0_28px_rgba(37,99,235,0.3)]',
+          outlineClass: 'ring-2 ring-[#2563eb]',
           icon: (
-            <svg className="w-5 h-5 text-[#60A5FA]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg className="w-5 h-5 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
               <circle cx="12" cy="12" r="3" />
               <line x1="12" y1="2" x2="12" y2="9" />
@@ -608,14 +654,14 @@ export function ReportScreen() {
         return {
           title: 'Road Violation',
           subtitle: 'Document traffic infractions, running red robots, or illegal parking',
-          badgeBg: 'bg-amber-500/10 border-amber-500/30 text-amber-200',
+          badgeBg: 'bg-amber-50 border-amber-200 text-amber-950',
           iconBg: 'bg-[#d97706] text-white shadow-xs',
-          textAccent: 'text-[#FBBF24]',
-          pillBg: 'bg-amber-500/20 border-amber-400/40 text-amber-200',
+          textAccent: 'text-amber-600',
+          pillBg: 'bg-amber-50 border-amber-200 text-amber-800',
           outlineColor: '#d97706',
-          outlineClass: 'ring-2 ring-[#d97706] shadow-[0_0_28px_rgba(217,119,6,0.3)]',
+          outlineClass: 'ring-2 ring-[#d97706]',
           icon: (
-            <svg className="w-5 h-5 text-[#FBBF24]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg className="w-5 h-5 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="4" y1="2" x2="4" y2="22" />
               <line x1="20" y1="2" x2="20" y2="22" />
               <line x1="12" y1="2" x2="12" y2="22" strokeDasharray="3 3" />
@@ -625,27 +671,27 @@ export function ReportScreen() {
       case 'emergency':
         return {
           title: 'Emergency SOS',
-          subtitle: 'Immediate danger, hijacking, violent road rage, or severe crash',
-          badgeBg: 'bg-red-500/15 border-red-500/40 text-red-200',
-          iconBg: 'bg-[#dc2626] text-white shadow-xs',
-          textAccent: 'text-rose-400',
-          pillBg: 'bg-red-500/20 border-red-400/40 text-red-200',
+          subtitle: 'Urgent roadside crash, injury, fire, hijacking threat, or severe hazard',
+          badgeBg: 'bg-red-50 border-red-200 text-red-950',
+          iconBg: 'bg-red-600 text-white shadow-xs',
+          textAccent: 'text-red-600',
+          pillBg: 'bg-red-50 border-red-200 text-red-800',
           outlineColor: '#dc2626',
           outlineClass: 'emergency-form-strobe',
-          icon: <Siren className="w-5 h-5 text-rose-400 stroke-[2.2] animate-pulse" />,
+          icon: <Siren className="w-5 h-5 text-red-600 stroke-[2.2] animate-pulse" />,
         };
       case 'vehicle_condition':
       default:
         return {
           title: 'Vehicle Condition',
           subtitle: 'Broken lights, loose cargo, worn tyres, smoke, or physical defects',
-          badgeBg: 'bg-rose-500/10 border-rose-500/30 text-rose-200',
+          badgeBg: 'bg-rose-50 border-rose-200 text-rose-950',
           iconBg: 'bg-[#941329] text-white shadow-xs',
-          textAccent: 'text-rose-400',
-          pillBg: 'bg-rose-500/20 border-rose-400/40 text-rose-200',
+          textAccent: 'text-rose-600',
+          pillBg: 'bg-rose-50 border-rose-200 text-rose-800',
           outlineColor: '#b81d39',
-          outlineClass: 'ring-2 ring-[#b81d39] shadow-[0_0_28px_rgba(184,29,57,0.3)]',
-          icon: <Car className="w-5 h-5 text-rose-400 stroke-[2.2]" />,
+          outlineClass: 'ring-2 ring-[#b81d39]',
+          icon: <Car className="w-5 h-5 text-rose-600 stroke-[2.2]" />,
         };
     }
   };
@@ -653,70 +699,68 @@ export function ReportScreen() {
   const pillData = getPillData();
   const currentCatStyle = getCategoryStyle(selectedCategory);
 
-  // Rule 1 Enforcement: If user is not signed in
-  if (!user) {
-    return (
-      <div className="pb-28 pt-3 px-3 max-w-[420px] mx-auto text-center">
-        <div className="pro-form-card rounded-[32px] p-7 shadow-[0_24px_64px_rgba(0,0,0,0.7)] text-center text-white">
-          <div className="pro-squircle mx-auto mb-4">
-            <Lock className="w-6 h-6 text-white" />
-          </div>
-          <h2 className="text-xl font-bold font-display text-white tracking-tight">
-            Account required to report
-          </h2>
-          <p className="text-xs text-white/60 mt-1 max-w-xs mx-auto leading-relaxed">
-            To protect drivers against automated spam and harassment, there is no guest reporting. Sign up with a phone number in 10 seconds.
-          </p>
-
-          <div className="mt-5 p-3.5 bg-[#131417] rounded-2xl border border-white/10 text-left text-xs text-white/70 space-y-2">
-            <div className="flex items-center gap-2 text-white font-semibold">
-              <Shield className="w-4 h-4 text-rose-400" />
-              <span>Privacy Guarantee:</span>
-            </div>
-            <p className="leading-relaxed">
-              The driver you report will <strong>never</strong> see your name, phone number, or account. Your identity is strictly hidden from the recipient.
-            </p>
-          </div>
-
-          <button
-            onClick={() => setIsAuthModalOpen(true)}
-            className="mt-6 w-full py-3.5 px-4 bg-white hover:bg-gray-100 text-gray-950 font-bold text-xs rounded-2xl shadow-lg transition-all active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <span>Sign In / Register with Phone</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className={`pb-36 pt-2 px-3 max-w-[420px] mx-auto ${isDark ? 'text-white' : 'text-gray-900'}`}>
-      {/* Professional Card matching Reference Image with Dynamic Category Outline */}
+    <div className="pb-32 pt-2 px-3.5 max-w-[440px] mx-auto text-gray-950">
+      {/* Light-Mode Minimalist Form Card Matching Login Form Geometry */}
       <div
-        className={`pro-form-card rounded-[32px] p-6 sm:p-7 relative overflow-hidden transition-all duration-300 shadow-[0_24px_64px_rgba(0,0,0,0.4)] ${currentCatStyle.outlineClass}`}
+        className={`w-full bg-white border border-gray-200/90 text-gray-950 rounded-[30px] p-5 sm:p-6 shadow-2xl relative overflow-hidden transition-all duration-300 ${
+          currentCatStyle.outlineClass === 'emergency-form-strobe'
+            ? 'emergency-form-strobe'
+            : ''
+        }`}
         style={
           currentCatStyle.outlineClass === 'emergency-form-strobe'
             ? undefined
             : {
-                outline: `2.5px solid ${currentCatStyle.outlineColor}`,
-                outlineOffset: '0px',
+                borderTopWidth: '4px',
+                borderTopColor: currentCatStyle.outlineColor,
               }
         }
       >
-        {/* Top Capsule Pill */}
-        <div className="flex justify-center mb-4">
-          <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-inner ${
-            isDark
-              ? 'bg-[#131417] border border-white/10 text-white'
-              : 'bg-gray-100 border border-gray-200/80 text-gray-900'
-          }`}>
-            {pillData.icon}
-            <span>{pillData.label}</span>
-          </div>
+        {/* Clean Unboxed Category Kicker Row */}
+        <div className="flex items-center justify-center gap-1.5 mb-3">
+          {pillData.icon}
+          <span className={`text-[11px] font-semibold uppercase tracking-wider ${isSos ? 'text-red-600' : 'text-gray-500'}`}>
+            {pillData.label}
+          </span>
         </div>
 
-        {/* Header / Progress - firm consistent controls across all form steps */}
+        {/* SOS Direct Emergency Call Strip when in SOS context */}
+        {isSos && step < 4 && (
+          <div className="mb-4 p-2.5 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0">
+                <Siren className="w-3.5 h-3.5 animate-pulse" />
+              </div>
+              <span className="text-[11px] font-semibold text-red-900 truncate">
+                Need live help now?
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <a
+                href="tel:112"
+                className="px-2.5 py-1 rounded-full bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold flex items-center gap-1 transition-colors"
+              >
+                <Phone className="w-3 h-3" />
+                <span>112</span>
+              </a>
+              <a
+                href="tel:10111"
+                className="px-2.5 py-1 rounded-full bg-white hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-bold transition-colors"
+              >
+                10111
+              </a>
+              <a
+                href="tel:10177"
+                className="px-2.5 py-1 rounded-full bg-white hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-bold transition-colors"
+              >
+                10177
+              </a>
+            </div>
+          </div>
+        )}
+
+        {/* Header / Progress */}
         {step < 4 && (
           <div className="mb-5">
             <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -726,16 +770,12 @@ export function ReportScreen() {
                   if (step === 1) setActiveTab('home');
                   else setStep((s) => (s - 1) as any);
                 }}
-                className={`text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 py-1 ${
-                  isDark ? 'text-white/50 hover:text-white' : 'text-gray-500 hover:text-gray-900'
-                }`}
+                className="text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 py-1 text-gray-500 hover:text-gray-950"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
               </button>
-              <span className={`text-[11px] font-black uppercase tracking-wider whitespace-nowrap ${
-                isDark ? 'text-white/50' : 'text-gray-500'
-              }`}>
+              <span className="text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap tabular-nums text-gray-500">
                 Step {step} of 3
               </span>
               <button
@@ -747,28 +787,20 @@ export function ReportScreen() {
                     ? 'Cancel report and save to drafts'
                     : 'Enter vehicle or observation details before saving as draft'
                 }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all whitespace-nowrap shrink-0 ${
                   hasRecordedContent
-                    ? isDark
-                      ? 'bg-[#1C1E24] hover:bg-[#252830] text-white/90 border-white/20 cursor-pointer active:scale-95'
-                      : 'bg-rose-50 hover:bg-rose-100 text-[#941329] border-rose-200 shadow-2xs cursor-pointer active:scale-95'
-                    : isDark
-                      ? 'bg-[#16181D] text-white/30 border-white/10 opacity-60 cursor-not-allowed'
-                      : 'bg-gray-100 text-gray-400 border-gray-200 opacity-65 cursor-not-allowed'
+                    ? 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-200 cursor-pointer active:scale-95'
+                    : 'bg-gray-100/60 text-gray-400 border-gray-200/70 opacity-70 cursor-not-allowed'
                 }`}
               >
-                <Save className={`w-3.5 h-3.5 ${hasRecordedContent ? 'text-[#941329]' : isDark ? 'text-white/30' : 'text-gray-400'}`} />
+                <Save className={`w-3.5 h-3.5 ${hasRecordedContent ? 'text-gray-800' : 'text-gray-400'}`} />
                 <span>Save as Draft</span>
               </button>
             </div>
 
-            <div className={`w-full h-1.5 rounded-full overflow-hidden mb-3 ${
-              isDark ? 'bg-white/10' : 'bg-gray-200'
-            }`}>
+            <div className="w-full h-1.5 rounded-full overflow-hidden mb-3 bg-gray-200">
               <div
-                className={`h-full transition-all duration-300 ${
-                  isDark ? 'bg-white' : 'bg-[#941329]'
-                }`}
+                className={`h-full transition-all duration-300 rounded-full ${isSos ? 'bg-red-600' : 'bg-gray-950'}`}
                 style={{ width: `${(step / 3) * 100}%` }}
               />
             </div>
@@ -776,60 +808,61 @@ export function ReportScreen() {
         )}
 
         {error && (
-          <div className="mb-4 p-3.5 bg-rose-500/15 text-rose-700 rounded-2xl text-xs flex items-center gap-2 border border-rose-500/30">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{error}</span>
+          <div className="mb-4 p-3 bg-red-50 text-red-700 rounded-2xl text-xs flex items-center justify-between gap-2 border border-red-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <span className="font-medium">{error}</span>
+            </div>
+            {(!user || isDemoAccount) && (
+              <button
+                type="button"
+                onClick={() => openAuthPrompt('Please log in or create an account first to send your vehicle report.')}
+                className="shrink-0 px-3 py-1 rounded-full bg-gray-950 hover:bg-black text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Log In
+              </button>
+            )}
           </div>
         )}
 
       {/* STEP 1: PROVINCE PICKER & NUMBER PLATE INPUT */}
       {step === 1 && (
         <div>
-          <h1 className={`text-xl font-bold font-display tracking-tight ${
-            isDark ? 'text-white' : 'text-gray-950'
-          }`}>
-            Which vehicle did you observe?
+          <h1 className="text-xl font-bold font-display tracking-tight text-gray-950">
+            {isSos ? 'Which vehicle is in the emergency?' : 'Which vehicle did you observe?'}
           </h1>
-          <p className={`text-xs mt-0.5 ${
-            isDark ? 'text-white/60' : 'text-gray-600'
-          }`}>
-            Attach an optional vehicle photo, or enter registration details below.
+          <p className="text-xs mt-0.5 text-gray-500">
+            {isSos
+              ? 'Capture a photo or enter the plate of the vehicle involved in the emergency.'
+              : 'Attach an optional vehicle photo, or enter registration details below.'}
           </p>
 
           {/* ATTACH PHOTO CARD */}
-          <div className={`mt-4 p-3.5 rounded-2xl border shadow-inner relative overflow-hidden ${
-            isDark ? 'bg-[#131417] border-white/10' : 'bg-gray-50 border-gray-200/90'
-          }`}>
+          <div className="mt-4 p-4 rounded-2xl border bg-gray-50 border-gray-200/90 relative overflow-hidden">
             <div className="flex items-center justify-between mb-3 relative z-10">
               <div className="flex items-center gap-2.5">
-                <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shadow-xs ${
-                  isDark ? 'bg-[#26282E] border-white/10 text-white' : 'bg-gray-200/80 border-gray-300 text-gray-800'
-                }`}>
+                <div className="w-9 h-9 rounded-xl border bg-white border-gray-200 text-gray-800 flex items-center justify-center shadow-2xs">
                   <Camera className="w-4 h-4" />
                 </div>
                 <div>
-                  <span className={`text-xs font-bold font-display block leading-tight ${
-                    isDark ? 'text-white' : 'text-gray-900'
-                  }`}>
-                    Attach Vehicle Photo (Optional)
+                  <span className="text-xs font-semibold font-display block leading-tight text-gray-950">
+                    {isSos ? 'Attach Emergency Photo (Optional)' : 'Attach Vehicle Photo (Optional)'}
                   </span>
-                  <span className={`text-[10px] block leading-tight mt-0.5 ${
-                    isDark ? 'text-white/50' : 'text-gray-500'
-                  }`}>
-                    Add visual evidence of the vehicle condition or issue
+                  <span className="text-[10px] block leading-tight mt-0.5 text-gray-500">
+                    {isSos ? 'Capture scene, hazard, or involved plate' : 'Add visual evidence of the vehicle condition or issue'}
                   </span>
                 </div>
               </div>
               {photoPreview && (
-                <span className="px-2 py-0.5 bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 text-[10px] font-bold rounded-full flex items-center gap-1">
+                <span className="px-2.5 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold rounded-full flex items-center gap-1">
                   ✓ Photo Attached
                 </span>
               )}
             </div>
 
             {photoPreview ? (
-              <div className="space-y-2 relative z-10">
-                <div className="relative rounded-xl overflow-hidden border border-white/20 bg-black/60 shadow-xs">
+              <div className="space-y-2.5 relative z-10">
+                <div className="relative rounded-2xl overflow-hidden border border-gray-200 bg-gray-900">
                   <button
                     type="button"
                     onClick={() => setIsPhotoOpen(true)}
@@ -849,7 +882,7 @@ export function ReportScreen() {
                       setIsPhotoOpen(false);
                       setScanResult(null);
                     }}
-                    className="absolute top-2 right-2 px-2.5 py-1 bg-black/80 hover:bg-black text-white font-bold text-xs rounded-xl cursor-pointer transition-colors flex items-center gap-1 border border-white/10"
+                    className="absolute top-2.5 right-2.5 px-3 py-1 bg-black/80 hover:bg-black text-white font-semibold text-xs rounded-full cursor-pointer transition-colors flex items-center gap-1 border border-white/15"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>Remove Photo</span>
@@ -875,7 +908,7 @@ export function ReportScreen() {
                     </button>
                   </div>
                   {isScanningPlate && (
-                    <span className={`text-[10px] font-semibold ${isDark ? 'text-white/60' : 'text-gray-500'}`}>
+                    <span className="text-[10px] font-semibold text-gray-500">
                       Reading province, then registration…
                     </span>
                   )}
@@ -893,7 +926,7 @@ export function ReportScreen() {
                       src={photoPreview}
                       alt="Vehicle photo full view"
                       onClick={(e) => e.stopPropagation()}
-                      className="max-h-[88vh] max-w-full object-contain rounded-xl shadow-2xl"
+                      className="max-h-[88vh] max-w-full object-contain rounded-2xl shadow-2xl"
                     />
                     <button
                       type="button"
@@ -907,27 +940,31 @@ export function ReportScreen() {
                 )}
 
                 {aiNotice && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[#941329] text-xs flex items-center gap-2 animate-in fade-in">
-                    <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#b81d39]" />
-                    <span className="font-medium text-[11px] leading-tight">{aiNotice}</span>
+                  <div className="p-3 rounded-2xl bg-white border border-gray-200 text-gray-800 text-xs flex items-center justify-between gap-2 animate-in fade-in">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                      <span className="font-medium text-[11px] leading-tight">{aiNotice}</span>
+                    </div>
+                    {(!user || isDemoAccount) && (
+                      <button
+                        type="button"
+                        onClick={() => openAuthPrompt('Please log in or create an account first to use AI plate scanning.')}
+                        className="shrink-0 px-3 py-1 rounded-full bg-gray-950 text-white text-[10px] font-semibold cursor-pointer"
+                      >
+                        Log In
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2 relative z-10">
-                {/* Take photo with camera */}
-                <label className={`p-3 border rounded-xl flex flex-col items-center justify-center text-center cursor-pointer transition-all group ${
-                  isDark
-                    ? 'bg-[#1C1E23] hover:bg-[#24262D] border-white/10'
-                    : 'bg-white hover:bg-gray-100 border-gray-200/80 shadow-2xs'
-                }`}>
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center mb-1 group-hover:scale-105 transition-transform border ${
-                    isDark ? 'bg-[#2A2C34] text-white border-white/10' : 'bg-red-50 text-[#941329] border-red-100'
-                  }`}>
+              <div className="grid grid-cols-2 gap-2.5 relative z-10">
+                <label className="p-3.5 border rounded-2xl flex flex-col items-center justify-center text-center cursor-pointer transition-all group bg-white hover:bg-gray-100 border-gray-200">
+                  <div className="w-8 h-8 rounded-xl flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform border bg-gray-100 text-gray-800 border-gray-200">
                     <Camera className="w-4 h-4" />
                   </div>
-                  <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>Take Photo</span>
-                  <span className={`text-[10px] ${isDark ? 'text-white/50' : 'text-gray-500'}`}>Camera</span>
+                  <span className="text-xs font-semibold text-gray-950">Take Photo</span>
+                  <span className="text-[10px] text-gray-500">Camera</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -937,19 +974,12 @@ export function ReportScreen() {
                   />
                 </label>
 
-                {/* Upload from file/gallery */}
-                <label className={`p-3 border rounded-xl flex flex-col items-center justify-center text-center cursor-pointer transition-all group ${
-                  isDark
-                    ? 'bg-[#1C1E23] hover:bg-[#24262D] border-white/10'
-                    : 'bg-white hover:bg-gray-100 border-gray-200/80 shadow-2xs'
-                }`}>
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center mb-1 group-hover:scale-105 transition-transform border ${
-                    isDark ? 'bg-[#2A2C34] text-white border-white/10' : 'bg-red-50 text-[#941329] border-red-100'
-                  }`}>
+                <label className="p-3.5 border rounded-2xl flex flex-col items-center justify-center text-center cursor-pointer transition-all group bg-white hover:bg-gray-100 border-gray-200">
+                  <div className="w-8 h-8 rounded-xl flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform border bg-gray-100 text-gray-800 border-gray-200">
                     <Upload className="w-4 h-4" />
                   </div>
-                  <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>Import Photo</span>
-                  <span className={`text-[10px] ${isDark ? 'text-white/50' : 'text-gray-500'}`}>Gallery</span>
+                  <span className="text-xs font-semibold text-gray-950">Import Photo</span>
+                  <span className="text-[10px] text-gray-500">Gallery</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -961,27 +991,19 @@ export function ReportScreen() {
             )}
           </div>
 
-          {/* CAPTURE VEHICLE PLATE CARD MATCHING SCREENSHOT */}
-          <div className={`mt-5 p-4 rounded-2xl border transition-colors ${
-            isDark ? 'bg-[#14161B] border-white/10' : 'bg-gray-50 border-gray-200 shadow-2xs'
-          }`}>
-            {/* Header: CAPTURE VEHICLE PLATE + Province: CA indicator */}
+          {/* CAPTURE VEHICLE PLATE CARD */}
+          <div className="mt-4 p-4 rounded-2xl border bg-gray-50 border-gray-200/90 transition-colors">
             <div className="flex items-center justify-between mb-3">
-              <div className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-2 ${
-                isDark ? 'text-white/90' : 'text-gray-900'
-              }`}>
-                <Car className="w-4 h-4 text-[#B81D39]" />
-                <span>CAPTURE VEHICLE PLATE</span>
+              <div className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-2 text-gray-800">
+                <Car className={`w-4 h-4 ${isSos ? 'text-red-600' : 'text-rose-600'}`} />
+                <span>Capture Vehicle Plate</span>
               </div>
-              <div className={`text-[11px] font-bold ${
-                isDark ? 'text-white/70' : 'text-gray-600'
-              }`}>
-                Province: <span className="font-extrabold text-[#B81D39]">{selectedProvince.code === 'WC' ? 'CA' : selectedProvince.code}</span>
+              <div className="text-[11px] font-semibold text-gray-500">
+                Province: <span className="font-bold text-gray-950">{selectedProvince.code === 'WC' ? 'CA' : selectedProvince.code}</span>
               </div>
             </div>
 
-            {/* Horizontal Scrollable/Flex Province Pill Buttons [ GP ] [ CA ] [ ZN ] [ FS ] [ NW ] [ EC ] [ MP ] [ LP ] */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 pt-0.5 scrollbar-none mb-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto py-1.5 px-0.5 scrollbar-none mb-3">
               {['GP', 'CA', 'ZN', 'FS', 'NW', 'EC', 'MP', 'LP', 'NC'].map((code) => {
                 const actualCode = code === 'LP' ? 'L' : code === 'CA' ? 'WC' : code;
                 const isSelected = selectedProvince.code === actualCode || (code === 'CA' && selectedProvince.code === 'WC');
@@ -990,10 +1012,10 @@ export function ReportScreen() {
                     key={code}
                     type="button"
                     onClick={() => handleProvinceSelect(actualCode)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer shrink-0 uppercase border ${
+                    className={`px-3 py-1 rounded-[5px] border-2 font-['Oswald',sans-serif] text-[13px] font-semibold tracking-wider leading-tight transition-all cursor-pointer shrink-0 uppercase shadow-xs ${getProvincePlateChipClasses(actualCode)} ${
                       isSelected
-                        ? (isDark ? 'bg-[#2A2E39] text-white border-white/40 ring-1 ring-white/20' : 'bg-[#941329] text-white border-[#941329] shadow-2xs')
-                        : (isDark ? 'bg-[#1E2027] hover:bg-[#282B34] text-white/70 border-white/10' : 'bg-white hover:bg-gray-100 text-gray-800 border-gray-200')
+                        ? 'ring-2 ring-gray-950 ring-offset-1 shadow-md scale-[1.05]'
+                        : 'opacity-85 hover:opacity-100 hover:scale-[1.02]'
                     }`}
                   >
                     {code}
@@ -1002,31 +1024,25 @@ export function ReportScreen() {
               })}
             </div>
 
-            {/* Identified plate readout: province mark + unique registration */}
             {plateNumber.trim().length >= 2 && (
-              <div
-                className={`mt-3 rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
-                  isDark ? 'bg-[#1E2027] border-white/10' : 'bg-white border-gray-200 shadow-2xs'
-                }`}
-              >
+              <div className="mt-3 mb-2.5 rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white border-gray-200">
                 <div className="min-w-0">
-                  <span className={`block text-[9px] uppercase tracking-wider font-bold ${isDark ? 'text-white/50' : 'text-gray-500'}`}>
+                  <span className="block text-[10px] uppercase tracking-wider font-semibold text-gray-500">
                     {scanResult ? 'Identified plate' : 'Plate preview'}
                   </span>
-                  <span className={`block font-display font-black tracking-[0.08em] text-base leading-tight ${isDark ? 'text-white' : 'text-gray-950'}`}>
+                  <span className="block font-display font-bold tracking-[0.08em] text-base leading-tight text-gray-950">
                     {formatFullProvincialPlate(plateNumber, selectedProvince.code)}
                   </span>
                 </div>
-                <span className={`shrink-0 text-[10px] font-bold text-right ${isDark ? 'text-white/60' : 'text-gray-600'}`}>
+                <span className="shrink-0 text-[10px] font-semibold text-right text-gray-600">
                   {selectedProvince.name}
-                  <span className="block text-[9px] font-semibold opacity-80">
+                  <span className="block text-[9px] text-gray-400">
                     {selectedProvince.code === 'WC' ? 'CA' : selectedProvince.code}
                   </span>
                 </span>
               </div>
             )}
 
-            {/* Provincial Plate Preview & Registration Number Input */}
             <div>
               <InteractiveProvincialPlateInput
                 provinceCode={selectedProvince.code}
@@ -1037,20 +1053,18 @@ export function ReportScreen() {
                 }}
                 placeholder={selectedProvince.plateExample}
                 autoFocus
-                dark={isDark}
+                dark={false}
               />
 
               {user?.defaultPlate && plateNumber === user.defaultPlate && (
                 <div className="mt-1.5 flex items-center justify-between px-1 text-[10px]">
-                  <span className="text-emerald-600 font-bold flex items-center gap-1">
+                  <span className="text-emerald-700 font-semibold flex items-center gap-1">
                     <span>✓ Pre-filled from Settings default plate</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setActiveTab('settings')}
-                    className={`font-semibold underline cursor-pointer ${
-                      isDark ? 'text-white/70 hover:text-white' : 'text-gray-600 hover:text-gray-900'
-                    }`}
+                    className="font-semibold underline cursor-pointer text-gray-700 hover:text-gray-950"
                   >
                     Settings
                   </button>
@@ -1059,22 +1073,19 @@ export function ReportScreen() {
             </div>
           </div>
 
-          {/* Privacy reassurance callout */}
-          <div className={`mt-5 p-3.5 rounded-2xl border flex items-start gap-3 ${
-            isDark ? 'bg-[#131417] border-white/10' : 'bg-gray-50 border-gray-200'
-          }`}>
+          <div className="mt-4 p-3.5 rounded-2xl border bg-gray-100 border-gray-200/80 flex items-start gap-3">
             <Shield className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            <div className={`text-xs leading-relaxed ${isDark ? 'text-white/70' : 'text-gray-600'}`}>
-              <strong className={`block font-semibold mb-0.5 ${isDark ? 'text-white' : 'text-gray-900'}`}>
+            <div className="text-xs leading-relaxed text-gray-600">
+              <strong className="block font-semibold mb-0.5 text-gray-950">
                 Anonymous to the recipient
               </strong>
               Your account identity is strictly protected. The vehicle owner will only receive the neutral observation.
             </div>
           </div>
 
-          {/* High-contrast Continue Button */}
-          <div className="mt-6">
+          <div className="mt-5">
             <button
+              type="button"
               onClick={() => {
                 const combined = getCombinedPlate(plateNumber, selectedProvince.code);
                 if (plateNumber.trim().length >= 2) {
@@ -1086,13 +1097,15 @@ export function ReportScreen() {
                 }
               }}
               disabled={plateNumber.trim().length < 2}
-              className={`w-full py-3.5 px-4 font-bold text-xs rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              className={`w-full h-[50px] px-5 font-semibold text-sm rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer ${
                 plateNumber.trim().length >= 2
-                  ? (isDark ? 'bg-white hover:bg-gray-100 text-gray-950 active:scale-[0.99]' : 'bg-[#941329] hover:bg-[#7a0f21] text-white active:scale-[0.99]')
-                  : (isDark ? 'bg-[#222428] text-white/30 cursor-not-allowed shadow-none' : 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none')
+                  ? isSos
+                    ? 'bg-red-600 hover:bg-red-700 text-white active:scale-[0.985]'
+                    : 'bg-gray-950 hover:bg-black text-white active:scale-[0.985]'
+                  : 'bg-gray-200 text-gray-400 cursor-not-allowed'
               }`}
             >
-              <span>Continue to select issue</span>
+              <span>{isSos ? 'Continue to select emergency' : 'Continue to select issue'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -1102,17 +1115,15 @@ export function ReportScreen() {
       {/* STEP 2: CATEGORY & ISSUE SELECTION */}
       {step === 2 && (
         <div>
-          <div className={`flex items-center gap-3 mb-3 p-2 border rounded-2xl ${
-            isDark ? 'bg-[#131417] border-white/10' : 'bg-gray-50 border-gray-200'
-          }`}>
+          <div className="flex items-center gap-3 mb-3 p-2.5 border rounded-2xl bg-gray-50 border-gray-200/90">
             <div className="w-24 shrink-0">
               {plate.trim().length >= 2 ? (
                 <ProvincialPlate provinceCode={selectedProvinceCode || 'WC'} plateText={plate} />
               ) : (
-                <div className={`h-8 rounded-md border border-dashed ${isDark ? 'border-white/20' : 'border-gray-300'}`} />
+                <div className="h-8 rounded-md border border-dashed border-gray-300" />
               )}
             </div>
-            <span className={`text-xs font-medium ${isDark ? 'text-white/70' : 'text-gray-600'}`}>Selected vehicle</span>
+            <span className="text-xs font-medium text-gray-600">Selected vehicle</span>
           </div>
 
           {/* Top Squircle Badge */}
@@ -1120,37 +1131,25 @@ export function ReportScreen() {
             {currentCatStyle.icon}
           </div>
 
-          <h2 className={`text-xl font-bold font-display tracking-tight ${
-            isDark ? 'text-white' : 'text-gray-950'
-          }`}>
-            What did you observe?
+          <h2 className="text-xl font-bold font-display tracking-tight text-gray-950">
+            {isSos ? 'What emergency occurred?' : 'What did you observe?'}
           </h2>
-          <p className={`text-xs mt-0.5 ${
-            isDark ? 'text-white/60' : 'text-gray-600'
-          }`}>
-            Choose the category and specific issue.
+          <p className="text-xs mt-0.5 text-gray-500">
+            {isSos ? 'Select the urgent incident type below.' : 'Choose the category and specific issue.'}
           </p>
 
-          {/* 3 Category Segmented Tabs */}
+          {/* 4 Category Grid or Selected Category Banner */}
           {reportCategoryPreset ? (
-            <div className={`mt-4 p-3.5 border rounded-2xl flex items-center justify-between shadow-inner ${
-              isDark
-                ? getCategoryStyle(selectedCategory).badgeBg
-                : 'bg-rose-50/90 border-rose-200 text-gray-950'
-            }`}>
-              <div className="flex items-center gap-3">
+            <div className={`mt-4 p-3.5 border rounded-2xl flex items-center justify-between gap-2 ${getCategoryStyle(selectedCategory).badgeBg}`}>
+              <div className="flex items-center gap-3 min-w-0">
                 <div className={`p-2 rounded-xl shrink-0 ${getCategoryStyle(selectedCategory).iconBg}`}>
                   {getCategoryStyle(selectedCategory).icon}
                 </div>
-                <div>
-                  <span className={`text-xs font-bold block leading-tight ${
-                    isDark ? 'text-white' : 'text-gray-950 font-black'
-                  }`}>
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold block leading-tight text-gray-950">
                     {getCategoryStyle(selectedCategory).title}
                   </span>
-                  <span className={`text-[11px] mt-0.5 block leading-snug ${
-                    isDark ? 'text-white/60' : 'text-gray-800 font-semibold'
-                  }`}>
+                  <span className="text-[11px] mt-0.5 block leading-snug text-gray-600">
                     {getCategoryStyle(selectedCategory).subtitle}
                   </span>
                 </div>
@@ -1158,36 +1157,31 @@ export function ReportScreen() {
               <button
                 type="button"
                 onClick={() => setReportCategoryPreset(null)}
-                className={`text-[11px] font-bold border px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
-                  isDark
-                    ? 'text-white bg-[#222428] hover:bg-[#2A2C32] border-white/10'
-                    : 'text-gray-900 bg-white hover:bg-gray-100 border-gray-300 shadow-xs'
-                }`}
+                className="text-[11px] font-semibold border px-3 py-1.5 rounded-full transition-all cursor-pointer text-gray-800 bg-white hover:bg-gray-100 border-gray-200 shrink-0"
               >
                 All categories
               </button>
             </div>
           ) : (
-            <div className={`mt-4 p-1 rounded-2xl border grid grid-cols-3 gap-1 ${
-              isDark ? 'bg-[#131417] border-white/[0.06]' : 'bg-gray-100 border-gray-200'
-            }`}>
+            <div className="mt-4 p-1.5 rounded-2xl border grid grid-cols-2 gap-1.5 bg-gray-100 border-gray-200/80">
               {CATEGORIES.map((cat) => {
                 const isSelected = selectedCategory === cat.id;
                 const catStyle = getCategoryStyle(cat.id);
                 return (
                   <button
                     key={cat.id}
+                    type="button"
                     onClick={() => {
                       setSelectedCategory(cat.id);
                       setSelectedIssueCode('');
                     }}
-                    className={`py-2.5 px-1.5 text-xs font-bold rounded-xl transition-all text-center leading-tight flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2.5 px-2.5 text-xs font-semibold rounded-xl transition-all text-center leading-tight flex items-center justify-center gap-1.5 cursor-pointer ${
                       isSelected
-                        ? (isDark ? 'bg-[#2D3036] text-white shadow-xs border border-white/10' : 'bg-white text-gray-950 shadow-xs border border-gray-200')
-                        : (isDark ? 'text-white/50 hover:text-white/80 bg-transparent' : 'text-gray-500 hover:text-gray-900 bg-transparent')
+                        ? 'bg-gray-950 text-white shadow-xs'
+                        : 'text-gray-600 hover:text-gray-950 hover:bg-white/70 bg-transparent'
                     }`}
                   >
-                    <span className={`w-2 h-2 rounded-full ${isSelected ? catStyle.iconBg : (isDark ? 'bg-white/30' : 'bg-gray-400')}`} />
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? catStyle.iconBg : 'bg-gray-400'}`} />
                     <span className="truncate">{cat.title}</span>
                   </button>
                 );
@@ -1204,8 +1198,10 @@ export function ReportScreen() {
                   key={issue.code}
                   className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all flex items-start gap-3 ${
                     isChecked
-                      ? (isDark ? 'border-white/30 bg-[#242730] ring-1 ring-white/20' : 'border-[#941329] bg-red-50/60 ring-1 ring-[#941329]/20')
-                      : (isDark ? 'border-white/[0.08] bg-[#141518] hover:bg-[#1D1F24]' : 'border-gray-200 bg-white hover:bg-gray-50')
+                      ? isSos
+                        ? 'border-red-500 bg-red-50 ring-1 ring-red-400'
+                        : 'border-gray-950 bg-gray-100 ring-1 ring-gray-950/20'
+                      : 'border-gray-200 bg-gray-50 hover:bg-gray-100/80'
                   }`}
                 >
                   <input
@@ -1213,13 +1209,13 @@ export function ReportScreen() {
                     name="issue"
                     checked={isChecked}
                     onChange={() => setSelectedIssueCode(issue.code)}
-                    className="mt-1 accent-[#941329]"
+                    className={`mt-1 ${isSos ? 'accent-red-600' : 'accent-gray-950'}`}
                   />
                   <div>
-                    <span className={`text-xs font-bold block ${isDark ? 'text-white' : 'text-gray-900'}`}>
+                    <span className="text-xs font-semibold block text-gray-950">
                       {issue.title}
                     </span>
-                    <span className={`text-[11px] leading-snug block mt-0.5 ${isDark ? 'text-white/60' : 'text-gray-500'}`}>
+                    <span className="text-[11px] leading-snug block mt-0.5 text-gray-500">
                       {issue.description}
                     </span>
                   </div>
@@ -1231,26 +1227,23 @@ export function ReportScreen() {
           {/* If "Other" chosen */}
           {isOther && (
             <div className="mt-3">
-              <label className={`block text-xs font-semibold mb-1 ${isDark ? 'text-white/70' : 'text-gray-700'}`}>
-                Describe the specific issue:
+              <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
+                {isSos ? 'Describe the emergency' : 'Describe the specific issue'}
               </label>
               <input
                 type="text"
                 value={customOtherText}
                 onChange={(e) => setCustomOtherText(e.target.value)}
-                placeholder="e.g. Passenger wing mirror folded in..."
+                placeholder={isSos ? 'e.g. Multi-vehicle pileup blocking N1...' : 'e.g. Passenger wing mirror folded in...'}
                 maxLength={80}
-                className={`w-full px-3 py-2.5 text-xs border rounded-xl focus:outline-none transition-all ${
-                  isDark
-                    ? 'bg-[#131417] border-white/10 focus:bg-[#17181D] focus:border-white/30 text-white placeholder:text-white/30'
-                    : 'bg-gray-50 border-gray-200 focus:bg-white focus:border-[#941329] text-gray-900 placeholder:text-gray-400'
-                }`}
+                className="w-full px-3.5 py-3 text-sm bg-gray-100 border border-gray-200/90 rounded-2xl text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 transition-all"
               />
             </div>
           )}
 
-          <div className="mt-6">
+          <div className="mt-5">
             <button
+              type="button"
               onClick={() => {
                 if (selectedIssueCode) {
                   setError(null);
@@ -1260,13 +1253,15 @@ export function ReportScreen() {
                 }
               }}
               disabled={!selectedIssueCode}
-              className={`w-full py-3.5 font-bold text-xs rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              className={`w-full h-[50px] px-5 font-semibold text-sm rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer ${
                 selectedIssueCode
-                  ? (isDark ? 'bg-white hover:bg-gray-100 text-gray-950 active:scale-[0.99]' : 'bg-[#941329] hover:bg-[#7a0f21] text-white active:scale-[0.99]')
-                  : (isDark ? 'bg-[#222428] text-white/30 cursor-not-allowed shadow-none' : 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none')
+                  ? isSos
+                    ? 'bg-red-600 hover:bg-red-700 text-white active:scale-[0.985]'
+                    : 'bg-gray-950 hover:bg-black text-white active:scale-[0.985]'
+                  : 'bg-gray-200 text-gray-400 cursor-not-allowed'
               }`}
             >
-              <span>Next: Optional Details</span>
+              <span>{isSos ? 'Next: Emergency Scene Details' : 'Next: Optional Details'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -1276,60 +1271,44 @@ export function ReportScreen() {
       {/* STEP 3: OPTIONAL NOTE & PHOTO */}
       {step === 3 && (
         <div>
-          <div className={`rounded-2xl p-3 border mb-4 ${
-            isDark ? 'bg-[#131417] border-white/10' : 'bg-gray-50 border-gray-200'
-          }`}>
+          <div className="rounded-2xl p-3 border mb-4 bg-gray-50 border-gray-200/90">
             <div className="flex items-center justify-between gap-3 text-xs">
               <div className="w-24 shrink-0">
                 {plate.trim().length >= 2 ? (
                   <ProvincialPlate provinceCode={selectedProvinceCode || 'WC'} plateText={plate} />
                 ) : (
-                  <div className={`h-8 rounded-md border border-dashed ${isDark ? 'border-white/20' : 'border-gray-300'}`} />
+                  <div className="h-8 rounded-md border border-dashed border-gray-300" />
                 )}
               </div>
-              <span className={`font-bold truncate ${isDark ? 'text-white' : 'text-gray-900'}`}>
+              <span className="font-semibold truncate text-gray-950">
                 {isOther ? customOtherText || 'Other issue' : currentIssue?.title}
               </span>
             </div>
           </div>
 
-          <div className="pro-squircle mb-3.5">
-            <Send className={`w-5 h-5 ${isDark ? 'text-white' : 'text-gray-900'}`} />
+          <div className="pro-squircle mb-4">
+            {isSos ? <Siren className="w-5 h-5 text-red-600 animate-pulse" /> : <Send className="w-5 h-5 text-gray-950" />}
           </div>
 
-          <h2 className={`text-xl font-bold font-display tracking-tight ${isDark ? 'text-white' : 'text-gray-950'}`}>
-            Add context (Optional)
-          </h2>
-          <p className={`text-xs mt-0.5 ${isDark ? 'text-white/60' : 'text-gray-600'}`}>
-            Keep your note neutral and helpful. It will be delivered verbatim.
-          </p>
-
-          <div className="mt-4 space-y-4">
-            {/* Incident area: the reporter can say where it happened, but only
-                the area/suburb is ever stored and shared with the driver. */}
+          <div className="space-y-4">
+            {/* Incident area */}
             <div>
-              <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${
-                isDark ? 'text-white/60' : 'text-gray-600'
-              }`}>
-                Incident area (Optional)
+              <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
+                {isSos ? 'Emergency location / area (Optional)' : 'Incident area (Optional)'}
               </label>
               <input
                 type="text"
                 value={incidentArea}
                 onChange={(e) => setIncidentArea(e.target.value)}
-                placeholder="e.g. Pretoria CBD"
+                placeholder={isSos ? 'e.g. N1 Midrand or Pretoria CBD' : 'e.g. Pretoria CBD'}
                 maxLength={80}
-                className={`w-full p-3.5 border rounded-2xl text-xs font-medium focus:outline-none transition-all shadow-inner ${
-                  isDark
-                    ? 'bg-[#131417] border-white/10 focus:bg-[#17181D] focus:border-white/30 text-white placeholder:text-white/35'
-                    : 'bg-gray-50 border-gray-200 focus:bg-white focus:border-[#941329] text-gray-900 placeholder:text-gray-400'
-                }`}
+                className="w-full px-3.5 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 transition-all"
               />
-              <p className={`text-[10px] mt-1 leading-snug ${isDark ? 'text-white/40' : 'text-gray-400'}`}>
+              <p className="text-[11px] mt-1.5 leading-snug text-gray-500">
                 Area only. Street names, street numbers and landmarks are removed before the alert is sent.
               </p>
               {toIncidentArea(incidentArea) && (
-                <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-700">
+                <p className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
                   <Lock className="w-3 h-3" />
                   Shared with the driver: {toIncidentArea(incidentArea)}
                 </p>
@@ -1338,22 +1317,20 @@ export function ReportScreen() {
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className={`block text-[11px] font-semibold uppercase tracking-wider ${
-                  isDark ? 'text-white/60' : 'text-gray-600'
-                }`}>
-                  Note for the driver (Optional)
+                <label className="block text-[11px] font-semibold text-gray-600">
+                  {isSos ? 'Scene details for driver / responders (Optional)' : 'Note for the driver (Optional)'}
                 </label>
                 <button
                   type="button"
                   onClick={handleAiSuggestNote}
                   disabled={isGeneratingNote}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-[#941329] border border-rose-200 text-[11px] font-bold cursor-pointer transition-all active:scale-95 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-200 text-[11px] font-semibold cursor-pointer transition-all active:scale-95 disabled:opacity-50"
                   title="Generate a polite, clear observation note with Gemini"
                 >
                   {isGeneratingNote ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   ) : (
-                    <Sparkles className="w-3 h-3 text-[#b81d39]" />
+                    <Sparkles className="w-3 h-3 text-rose-600" />
                   )}
                   <span>{isGeneratingNote ? 'Drafting...' : 'AI Polish Note'}</span>
                 </button>
@@ -1362,51 +1339,97 @@ export function ReportScreen() {
                 rows={3}
                 value={customNote}
                 onChange={(e) => setCustomNote(e.target.value)}
-                placeholder="e.g. Noticed while waiting at the traffic light on Main Road..."
+                placeholder={isSos ? 'e.g. Left lane blocked, hazard lights on, ambulance requested...' : 'e.g. Noticed while waiting at the traffic light on Main Road...'}
                 maxLength={400}
-                className={`w-full p-3.5 border rounded-2xl text-xs font-medium focus:outline-none transition-all shadow-inner ${
-                  isDark
-                    ? 'bg-[#131417] border-white/10 focus:bg-[#17181D] focus:border-white/30 text-white placeholder:text-white/35'
-                    : 'bg-gray-50 border-gray-200 focus:bg-white focus:border-[#941329] text-gray-900 placeholder:text-gray-400'
-                }`}
+                className="w-full px-3.5 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 transition-all"
               />
-              <div className={`text-right text-[10px] mt-1 ${isDark ? 'text-white/40' : 'text-gray-400'}`}>
+              <div className="text-right text-[10px] mt-1 text-gray-400">
                 {customNote.length}/400
               </div>
             </div>
 
             {aiNotice && (
-              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[#941329] text-xs flex items-center gap-2 animate-in fade-in">
-                <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#b81d39]" />
-                <span>{aiNotice}</span>
+              <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 text-gray-800 text-xs flex items-center justify-between gap-2 animate-in fade-in">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                  <span>{aiNotice}</span>
+                </div>
+                {(!user || isDemoAccount) && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthPrompt('Please log in or create an account first to use AI note suggestions.')}
+                    className="shrink-0 px-3 py-1 rounded-full bg-gray-950 text-white text-[10px] font-semibold cursor-pointer"
+                  >
+                    Log In
+                  </button>
+                )}
               </div>
             )}
 
             {/* Mandatory Neutral Language Reminder */}
-            <div className={`p-3.5 border rounded-2xl text-xs leading-relaxed ${
-              isDark
-                ? 'bg-[#131417] border-blue-500/20 text-blue-200'
-                : 'bg-blue-50 border-blue-200 text-blue-900'
-            }`}>
-              <span className={`font-semibold block mb-0.5 ${isDark ? 'text-blue-100' : 'text-blue-950'}`}>How this appears to the driver:</span>
-              "A road user reported a possible observation: <strong>{currentIssue?.title}</strong>. Please check when safe."
+            <div className={`p-3.5 border rounded-2xl text-xs leading-relaxed ${isSos ? 'bg-red-50 border-red-200 text-red-900' : 'bg-gray-50 border-gray-200/90 text-gray-600'}`}>
+              <span className="font-semibold block mb-0.5 text-gray-950">How this appears to the driver:</span>
+              &ldquo;A road user reported {isSos ? 'an emergency alert' : 'a possible observation'}: <strong className="text-gray-950">{currentIssue?.title}</strong>. Please check when safe.&rdquo;
             </div>
+
+            {isSos && (
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200/90 text-xs space-y-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 block">
+                  Accident Alert Recipients
+                </span>
+                <div className="space-y-1.5 text-gray-700">
+                  <div className="flex items-center gap-2">
+                    <Car className="w-3.5 h-3.5 text-gray-800 shrink-0" />
+                    <span>
+                      <strong className="text-gray-950">Vehicle Owner:</strong> Registered owner, drivers &amp; vehicle contacts
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">
+                        <strong className="text-gray-950">My Contacts:</strong>{' '}
+                        {emergencyContacts.length > 0
+                          ? `${emergencyContacts.length} saved contact(s)`
+                          : '0 saved (add in Profile)'}
+                      </span>
+                    </div>
+                    {emergencyContacts.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('profile')}
+                        className="text-[10px] font-semibold text-[#941329] underline shrink-0 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Siren className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <span>
+                      <strong className="text-gray-950">Emergency Services:</strong> 112 / 10111 / 10177 dispatch log
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="mt-6">
+          <div className="mt-5">
             <button
+              type="button"
               onClick={handleSubmit}
               disabled={isSubmitting}
-              className={`w-full py-3.5 font-bold text-xs rounded-2xl shadow-lg transition-all active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer ${
-                isDark ? 'bg-white hover:bg-gray-100 text-gray-950' : 'bg-[#941329] hover:bg-[#7a0f21] text-white'
+              className={`w-full h-[50px] px-5 font-semibold text-sm rounded-full transition-all active:scale-[0.985] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer text-white ${
+                isSos ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-950 hover:bg-black'
               }`}
             >
               {isSubmitting ? (
                 'Sending safely...'
               ) : (
                 <>
-                  <Send className="w-4 h-4" />
-                  <span>Send Anonymous Alert</span>
+                  {isSos ? <Siren className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                  <span>{isSos ? 'Send Emergency SOS Alert' : 'Send Anonymous Alert'}</span>
                 </>
               )}
             </button>
@@ -1417,12 +1440,12 @@ export function ReportScreen() {
       {/* STEP 4: RECORDED CONFIRMATION */}
       {step === 4 && submissionResult && (
         <div className="text-center pt-2 animate-in fade-in duration-300">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 flex items-center justify-center mx-auto mb-3 shadow-inner">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto mb-3">
             <CheckCircle2 className="w-8 h-8 stroke-[2.2]" />
           </div>
 
-          <h2 className={`text-xl font-bold font-display tracking-tight ${isDark ? 'text-white' : 'text-gray-950'}`}>
-            Observation Recorded
+          <h2 className="text-xl font-bold font-display tracking-tight text-gray-950">
+            {isSos ? 'Emergency Alert Recorded' : 'Observation Recorded'}
           </h2>
 
           {plate.trim().length >= 2 && (
@@ -1432,32 +1455,107 @@ export function ReportScreen() {
           )}
 
           {/* Delivery status verification */}
-          <div className={`mt-2 p-4 border rounded-2xl text-left text-xs leading-relaxed space-y-2 ${
-            isDark ? 'bg-[#131417] border-white/10' : 'bg-gray-50 border-gray-200'
-          }`}>
-            <div className={`flex items-center gap-2 font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>
+          <div className="mt-2 p-4 border rounded-2xl text-left text-xs leading-relaxed space-y-2.5 bg-gray-50 border-gray-200/90">
+            <div className="flex items-center gap-2 font-semibold text-gray-950">
               <Clock className="w-4 h-4 text-emerald-600" />
-              <span>Delivery Status Verification:</span>
+              <span>{submissionResult.accidentDispatch ? 'Accident Dispatch Verification' : 'Delivery Status Verification:'}</span>
             </div>
-            <p className={`${isDark ? 'text-white/70' : 'text-gray-600'}`}>
-              {submissionResult.statusMessage}
-            </p>
+
+            {submissionResult.accidentDispatch ? (
+              <div className="space-y-2">
+                <div className="p-2.5 rounded-xl bg-white border border-gray-200/80 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-gray-950 block">1. Vehicle Owner</span>
+                    <span className="text-gray-600">{submissionResult.accidentDispatch.owner.label}</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white border border-gray-200/80 flex items-start gap-2">
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      submissionResult.accidentDispatch.myContacts.count > 0
+                        ? 'text-emerald-600'
+                        : 'text-amber-500'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-semibold text-gray-950 block">2. My Contacts</span>
+                    <span className="text-gray-600 block">
+                      {submissionResult.accidentDispatch.myContacts.label}
+                    </span>
+                    {submissionResult.accidentDispatch.myContacts.contacts.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {submissionResult.accidentDispatch.myContacts.contacts.map((c) => (
+                          <span
+                            key={c.id}
+                            className="px-2 py-0.5 rounded-full bg-gray-100 border border-gray-200 text-[10px] font-semibold text-gray-800"
+                          >
+                            {c.name} ({c.relationship})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2">
+                  <Siren className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-red-950 block">3. Emergency Services</span>
+                    <span className="text-red-800">{submissionResult.accidentDispatch.emergency.label}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <a
+                    href="tel:112"
+                    className="flex-1 min-h-[44px] px-3 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call 112</span>
+                  </a>
+                  {(() => {
+                    const phoneTargets = submissionResult.accidentDispatch.myContacts.contacts
+                      .map((c) => c.phone.replace(/[^\d+]/g, ''))
+                      .filter((p) => p.length >= 5);
+                    if (phoneTargets.length === 0) return null;
+                    const smsBody = encodeURIComponent(
+                      `Driver Ping Accident Alert: Vehicle ${plate}${
+                        toIncidentArea(incidentArea) ? ` near ${toIncidentArea(incidentArea)}` : ''
+                      }. Emergency services (112) notified.`
+                    );
+                    return (
+                      <a
+                        href={`sms:${phoneTargets.join(',')}?body=${smsBody}`}
+                        className="flex-1 min-h-[44px] px-3 rounded-full bg-gray-950 hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>SMS Contacts</span>
+                      </a>
+                    );
+                  })()}
+                </div>
+              </div>
+            ) : (
+              <p className="text-gray-600">
+                {submissionResult.statusMessage}
+              </p>
+            )}
           </div>
 
-          <div className="mt-6 space-y-2">
+          <div className="mt-6 space-y-2.5">
             <button
+              type="button"
               onClick={() => setActiveTab('home')}
-              className={`w-full py-3.5 font-bold text-xs rounded-2xl transition-all shadow-lg cursor-pointer ${
-                isDark ? 'bg-white hover:bg-gray-100 text-gray-950' : 'bg-[#941329] hover:bg-[#7a0f21] text-white'
-              }`}
+              className="w-full h-[50px] font-semibold text-sm rounded-full transition-all cursor-pointer bg-gray-950 hover:bg-black text-white active:scale-[0.985]"
             >
               Return to Home
             </button>
             <button
+              type="button"
               onClick={handleStartFresh}
-              className={`w-full py-3 border font-bold text-xs rounded-2xl transition-all cursor-pointer ${
-                isDark ? 'bg-[#222428] hover:bg-[#2A2C32] border-white/10 text-white' : 'bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-700'
-              }`}
+              className="w-full h-[50px] border font-semibold text-sm rounded-full transition-all cursor-pointer bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-900 active:scale-[0.985]"
             >
               Report Another Vehicle
             </button>

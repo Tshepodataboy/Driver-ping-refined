@@ -9,15 +9,17 @@ import { HomeScreen } from './screens/HomeScreen.js';
 import { ReportScreen } from './screens/ReportScreen.js';
 import { VehiclesScreen } from './screens/VehiclesScreen.js';
 import { AlertsScreen } from './screens/AlertsScreen.js';
+import { DraftsScreen } from './screens/DraftsScreen.js';
 import { ProfileScreen } from './screens/ProfileScreen.js';
 import { AdminScreen } from './screens/AdminScreen.js';
 import { SettingsScreen } from './screens/SettingsScreen.js';
 
 import { DriverPingLoader } from './components/DriverPingLoader.js';
 import { LogoutConfirmModal } from './components/LogoutConfirmModal.js';
+import { NewAccountOnboarding } from './components/NewAccountOnboarding.js';
 
 function MainApp() {
-  const { user, activeTab, isLoading } = useApp();
+  const { user, activeTab, isLoading, showOnboarding, completeOnboarding } = useApp();
 
   // Loading Splash Screen
   if (isLoading) {
@@ -51,8 +53,7 @@ function MainApp() {
   // If not logged in, display the Login Page
   if (!user) {
     return (
-      <div className="min-h-screen bg-crimson-gradient text-white relative overflow-hidden">
-        <GeometricBackground />
+      <div className="min-h-screen bg-black text-white relative overflow-hidden">
         <LoginPage />
         <AuthModal />
       </div>
@@ -61,7 +62,7 @@ function MainApp() {
 
   // When logged in, render full app with persistent geometric background
   return (
-    <div className="min-h-screen bg-crimson-gradient text-white flex flex-col font-sans selection:bg-white/20 selection:text-white relative overflow-hidden">
+    <div className="min-h-screen bg-crimson-gradient text-white flex flex-col font-sans selection:bg-white/20 selection:text-white relative overflow-x-clip">
       {/* App-wide Animated Geometric Background */}
       <GeometricBackground />
 
@@ -82,6 +83,9 @@ function MainApp() {
         <div className={activeTab === 'alerts' ? 'block' : 'hidden'}>
           <AlertsScreen />
         </div>
+        <div className={activeTab === 'drafts' ? 'block' : 'hidden'}>
+          <DraftsScreen />
+        </div>
         <div className={activeTab === 'profile' ? 'block' : 'hidden'}>
           <ProfileScreen />
         </div>
@@ -101,6 +105,9 @@ function MainApp() {
 
       {/* Logout Confirmation Modal */}
       <LogoutConfirmModal />
+
+      {/* Full-screen Story Onboarding for Every New Account */}
+      {showOnboarding && <NewAccountOnboarding onComplete={completeOnboarding} />}
     </div>
   );
 }

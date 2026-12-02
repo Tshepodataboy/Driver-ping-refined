@@ -20,7 +20,7 @@ export interface User {
   createdAt: string;
 }
 
-export type ReportCategory = 'vehicle_condition' | 'driver_behaviour' | 'road_violation';
+export type ReportCategory = 'vehicle_condition' | 'driver_behaviour' | 'road_violation' | 'emergency';
 
 export interface IssueOption {
   code: string;
@@ -123,3 +123,41 @@ export interface AuditLogItem {
   detailsJson: Record<string, any>;
   createdAt: string;
 }
+
+export interface EmergencyContactItem {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string;
+  relationship: string;
+  createdAt: string;
+}
+
+export interface AccidentDispatchSummary {
+  isAccidentOrEmergency: boolean;
+  owner: {
+    status: 'delivered' | 'queued_unclaimed' | 'no_plate';
+    count: number;
+    vehicleTrustedContactsCount: number;
+    label: string;
+  };
+  myContacts: {
+    status: 'dispatched' | 'none_saved';
+    count: number;
+    contacts: Array<{
+      id: string;
+      name: string;
+      phone: string;
+      relationship: string;
+      inAppDelivered: boolean;
+    }>;
+    label: string;
+  };
+  emergency: {
+    status: 'dispatched';
+    hotlines: string[];
+    dispatchId: string;
+    label: string;
+  };
+}
+

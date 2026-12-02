@@ -8,6 +8,7 @@ import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { snapPointToRoad } from './freeroute.js';
 
 const { Pool } = pg;
 
@@ -72,6 +73,30 @@ export interface DbTrustedContact {
   createdAt: string;
 }
 
+export interface DbEmergencyContact {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string;
+  relationship: string;
+  createdAt: string;
+}
+
+export interface DbAccidentDispatch {
+  id: string;
+  sourceType: 'report' | 'map_hazard';
+  sourceId: string;
+  reporterId: string | null;
+  plateNormalized: string | null;
+  recipientGroup: 'owner' | 'my_contacts' | 'emergency';
+  recipientLabel: string;
+  recipientTarget: string | null;
+  channel: string;
+  status: string;
+  detailsJson: Record<string, any>;
+  createdAt: string;
+}
+
 export interface DbOwnershipVerification {
   id: string;
   vehicleId: string;
@@ -90,7 +115,7 @@ export interface DbReport {
   id: string;
   idempotencyKey?: string;
   plateNormalized: string;
-  category: 'vehicle_condition' | 'driver_behaviour' | 'road_violation';
+  category: 'vehicle_condition' | 'driver_behaviour' | 'road_violation' | 'emergency';
   issueCode: string;
   issueTitle: string;
   customNote?: string;
@@ -163,8 +188,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Heavy lane merge congestion approaching Allandale offramp.',
     area: 'Midrand / Allandale, GP',
     province: 'GP',
-    lat: -25.9992,
-    lon: 28.1173,
+    lat: -26.001741,
+    lon: 28.121169,
     severity: 'high',
     confirmations: 14,
     falseReportCount: 1,
@@ -179,8 +204,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Left lane surface break near Grayston Drive offramp — stay right.',
     area: 'Sandton / M1, GP',
     province: 'GP',
-    lat: -26.0987,
-    lon: 28.0672,
+    lat: -26.100364,
+    lon: 28.065205,
     severity: 'medium',
     confirmations: 9,
     falseReportCount: 0,
@@ -195,8 +220,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Two lanes obstructed on N12 Westbound approaching Gilloolys interchange.',
     area: 'Bedfordview, GP',
     province: 'GP',
-    lat: -26.1705,
-    lon: 28.1445,
+    lat: -26.17056,
+    lon: 28.144566,
     severity: 'high',
     confirmations: 21,
     falseReportCount: 1,
@@ -211,8 +236,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Slow moving traffic past Sable Square towards CBD.',
     area: 'Century City / N1, WC',
     province: 'WC',
-    lat: -33.8926,
-    lon: 18.5084,
+    lat: -33.895344,
+    lon: 18.515492,
     severity: 'medium',
     confirmations: 11,
     falseReportCount: 1,
@@ -227,8 +252,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Uneven tar patch near Hospital Bend merge.',
     area: 'Observatory / M3, WC',
     province: 'WC',
-    lat: -33.9438,
-    lon: 18.4648,
+    lat: -33.94381,
+    lon: 18.464792,
     severity: 'low',
     confirmations: 6,
     falseReportCount: 0,
@@ -243,8 +268,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Heavy freight stationary on N3 Eastbound near EB Cloete interchange.',
     area: 'Westville / N3, KZN',
     province: 'KZN',
-    lat: -29.8321,
-    lon: 30.9317,
+    lat: -29.839771,
+    lon: 30.969766,
     severity: 'high',
     confirmations: 16,
     falseReportCount: 0,
@@ -259,8 +284,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Outer left lane caution heading north past La Lucia.',
     area: 'Umhlanga / M4, KZN',
     province: 'KZN',
-    lat: -29.7495,
-    lon: 31.0695,
+    lat: -29.766356,
+    lon: 31.059563,
     severity: 'medium',
     confirmations: 5,
     falseReportCount: 1,
@@ -275,8 +300,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Peak congestion between Mount Road and Walmer Boulevard.',
     area: 'Gqeberha / N2, EC',
     province: 'EC',
-    lat: -33.9583,
-    lon: 25.6054,
+    lat: -33.922578,
+    lon: 25.611752,
     severity: 'medium',
     confirmations: 7,
     falseReportCount: 0,
@@ -291,8 +316,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Series of potholes in slow lane 4 km south of Bloemfontein.',
     area: 'Bloemfontein / N1, FS',
     province: 'FS',
-    lat: -29.1381,
-    lon: 26.1852,
+    lat: -29.107521,
+    lon: 26.163966,
     severity: 'medium',
     confirmations: 4,
     falseReportCount: 0,
@@ -307,8 +332,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Scheduled roadwork convoy alternating single-lane passage.',
     area: 'Mbombela / N4, MP',
     province: 'MP',
-    lat: -25.4393,
-    lon: 30.6789,
+    lat: -25.442594,
+    lon: 30.67965,
     severity: 'medium',
     confirmations: 8,
     falseReportCount: 0,
@@ -323,8 +348,8 @@ const SEED_MAP_HAZARDS: DbMapHazard[] = [
     description: 'Sharp edge pothole near Polokwane southern bypass junction.',
     area: 'Polokwane, LP',
     province: 'LP',
-    lat: -23.9242,
-    lon: 29.4426,
+    lat: -23.952607,
+    lon: 29.397891,
     severity: 'medium',
     confirmations: 5,
     falseReportCount: 1,
@@ -452,6 +477,25 @@ const SEED_TRUSTED_CONTACTS: DbTrustedContact[] = [
     relationship: 'Spouse / Secondary Driver',
     consentGiven: true,
     createdAt: new Date(Date.now() - 20 * 86400000).toISOString(),
+  },
+];
+
+const SEED_EMERGENCY_CONTACTS: DbEmergencyContact[] = [
+  {
+    id: 'ec_seed_001',
+    userId: 'usr_alex_001',
+    name: 'Naledi Dlamini',
+    phone: '+27 82 555 0192',
+    relationship: 'Spouse',
+    createdAt: new Date(Date.now() - 20 * 86400000).toISOString(),
+  },
+  {
+    id: 'ec_seed_002',
+    userId: 'usr_alex_001',
+    name: 'Jabu Khumalo',
+    phone: '+27 83 444 9821',
+    relationship: 'Family Co-Driver',
+    createdAt: new Date(Date.now() - 18 * 86400000).toISOString(),
   },
 ];
 
@@ -803,6 +847,8 @@ class DatabaseService {
     vehicles: [...SEED_VEHICLES],
     vehicleDrivers: [...SEED_VEHICLE_DRIVERS],
     trustedContacts: [...SEED_TRUSTED_CONTACTS],
+    emergencyContacts: [...SEED_EMERGENCY_CONTACTS],
+    accidentDispatches: [] as DbAccidentDispatch[],
     ownershipVerifications: [...SEED_OWNERSHIP_VERIFICATIONS],
     reports: [...SEED_REPORTS],
     deliveryLogs: [...SEED_DELIVERY_LOGS],
@@ -953,6 +999,7 @@ class DatabaseService {
           `).catch(() => {});
           await this.ensureSystemConfigs();
           await this.ensureMapHazardsTable();
+          await this.ensureEmergencyAndDispatchTables();
           await this.ensureSupabaseRlsSecurity();
           console.log('✅ [Driver Ping DB] Supabase schema & seed data verified (fast path).');
           return;
@@ -998,6 +1045,7 @@ class DatabaseService {
       console.log('🌱 [Driver Ping DB] Ensuring predefined demo users and vehicles are present in Supabase...');
       await this.seedSupabaseData();
       await this.ensureMapHazardsTable();
+      await this.ensureEmergencyAndDispatchTables();
       await this.ensureSupabaseRlsSecurity();
       console.log('✅ [Driver Ping DB] Supabase database seed verification complete.');
     } catch (err: any) {
@@ -1066,6 +1114,16 @@ class DatabaseService {
         );
       }
 
+      // 4b. Personal Emergency Contacts ("My Contact")
+      for (const ec of SEED_EMERGENCY_CONTACTS) {
+        await client.query(
+          `INSERT INTO emergency_contacts (id, user_id, name, phone, relationship, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (id) DO NOTHING`,
+          [ec.id, ec.userId, ec.name, ec.phone, ec.relationship, ec.createdAt]
+        );
+      }
+
       // 5. Ownership verifications
       for (const ov of SEED_OWNERSHIP_VERIFICATIONS) {
         await client.query(
@@ -1106,7 +1164,7 @@ class DatabaseService {
         );
       }
 
-      // 9. System Configs (Gemini Keys & Google Cloud Settings)
+      // 9. System Configs (Non-secret Google Cloud & model metadata)
       for (const sc of SEED_SYSTEM_CONFIGS) {
         await client.query(
           `INSERT INTO system_config (key_name, key_value, category, description, updated_at)
@@ -1139,7 +1197,7 @@ class DatabaseService {
           [sc.keyName, sc.keyValue, sc.category, sc.description, sc.updatedAt]
         );
       }
-      console.log('✅ [Driver Ping DB] Gemini API keys & Google Cloud project settings synchronized to Supabase system_config table.');
+      console.log('✅ [Driver Ping DB] Non-secret Google Cloud project metadata synchronized to Supabase system_config table.');
     } catch (err: any) {
       console.warn('⚠️ [Driver Ping DB] Notice during system_config setup:', err.message);
     }
@@ -1800,24 +1858,37 @@ class DatabaseService {
 
   public async updateDriverStatus(
     driverRecordId: string,
-    action: 'approve' | 'reject' | 'remove'
+    action: 'approve' | 'reject' | 'remove',
+    vehicleId?: string
   ): Promise<boolean> {
     await this.waitForInit();
     const now = new Date().toISOString();
 
     if (this.isUsingPostgres()) {
       if (action === 'approve') {
-        const res = await this.pool!.query(
-          `UPDATE vehicle_drivers SET status = 'approved', approved_at = $1 WHERE id = $2`,
-          [now, driverRecordId]
-        );
+        const res = vehicleId
+          ? await this.pool!.query(
+              `UPDATE vehicle_drivers SET status = 'approved', approved_at = $1 WHERE id = $2 AND vehicle_id = $3`,
+              [now, driverRecordId, vehicleId]
+            )
+          : await this.pool!.query(
+              `UPDATE vehicle_drivers SET status = 'approved', approved_at = $1 WHERE id = $2`,
+              [now, driverRecordId]
+            );
         return (res.rowCount ?? 0) > 0;
       }
-      const res = await this.pool!.query(`DELETE FROM vehicle_drivers WHERE id = $1`, [driverRecordId]);
+      const res = vehicleId
+        ? await this.pool!.query(
+            `DELETE FROM vehicle_drivers WHERE id = $1 AND vehicle_id = $2`,
+            [driverRecordId, vehicleId]
+          )
+        : await this.pool!.query(`DELETE FROM vehicle_drivers WHERE id = $1`, [driverRecordId]);
       return (res.rowCount ?? 0) > 0;
     }
 
-    const driverRecord = this.memory.vehicleDrivers.find((vd) => vd.id === driverRecordId);
+    const driverRecord = this.memory.vehicleDrivers.find(
+      (vd) => vd.id === driverRecordId && (!vehicleId || vd.vehicleId === vehicleId)
+    );
     if (!driverRecord) return false;
 
     if (action === 'approve') {
@@ -1825,7 +1896,9 @@ class DatabaseService {
       driverRecord.approvedAt = now;
       return true;
     }
-    this.memory.vehicleDrivers = this.memory.vehicleDrivers.filter((vd) => vd.id !== driverRecordId);
+    this.memory.vehicleDrivers = this.memory.vehicleDrivers.filter(
+      (vd) => !(vd.id === driverRecordId && (!vehicleId || vd.vehicleId === vehicleId))
+    );
     return true;
   }
 
@@ -1887,6 +1960,235 @@ class DatabaseService {
       (tc) => !(tc.id === id && tc.vehicleId === vehicleId)
     );
     return this.memory.trustedContacts.length < lenBefore;
+  }
+
+  public async getTrustedContactsForPlate(plateNormalized: string): Promise<DbTrustedContact[]> {
+    await this.waitForInit();
+    const norm = plateNormalized.trim().toUpperCase().replace(/[\s-]/g, '');
+    if (!norm) return [];
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `SELECT tc.id, tc.vehicle_id, tc.name, tc.phone, tc.relationship, tc.consent_given, tc.created_at
+         FROM trusted_contacts tc
+         JOIN vehicles v ON v.id = tc.vehicle_id
+         WHERE REPLACE(REPLACE(UPPER(v.plate_normalized), ' ', ''), '-', '') = $1
+           AND tc.consent_given = true`,
+        [norm]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        vehicleId: r.vehicle_id,
+        name: r.name,
+        phone: r.phone,
+        relationship: r.relationship,
+        consentGiven: r.consent_given,
+        createdAt: r.created_at,
+      }));
+    }
+    const matchingVehicleIds = new Set(
+      this.memory.vehicles
+        .filter((v) => v.plateNormalized.trim().toUpperCase().replace(/[\s-]/g, '') === norm)
+        .map((v) => v.id)
+    );
+    return this.memory.trustedContacts.filter(
+      (tc) => matchingVehicleIds.has(tc.vehicleId) && tc.consentGiven
+    );
+  }
+
+  // PERSONAL EMERGENCY CONTACTS ("My Contact")
+
+  private normalizePhoneKey(raw: string): string {
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed) return '';
+    if (trimmed.includes('@')) return trimmed;
+    let digits = trimmed.replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.length === 10 && digits.startsWith('0')) {
+      digits = `27${digits.slice(1)}`;
+    }
+    return digits;
+  }
+
+  public async findUserByContactPhone(contactPhoneOrEmail: string): Promise<DbUser | null> {
+    await this.waitForInit();
+    const key = this.normalizePhoneKey(contactPhoneOrEmail);
+    if (!key) return null;
+
+    if (this.isUsingPostgres()) {
+      if (key.includes('@')) {
+        return this.getUserByPhone(key);
+      }
+      const res = await this.pool!.query(
+        `SELECT id, phone, full_name, role, plan, sms_opt_in, sms_monthly_cap_pence, sms_current_spend_pence, default_plate, default_province_code, home_province, home_city, created_at, updated_at
+         FROM users
+         WHERE phone NOT LIKE '%@%'`
+      );
+      for (const row of res.rows) {
+        if (this.normalizePhoneKey(row.phone) === key) {
+          return this.mapUserRow(row);
+        }
+      }
+      return null;
+    }
+
+    return (
+      this.memory.users.find((u) => this.normalizePhoneKey(u.phone) === key) || null
+    );
+  }
+
+  public async getEmergencyContacts(userId: string): Promise<DbEmergencyContact[]> {
+    await this.waitForInit();
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `SELECT id, user_id, name, phone, relationship, created_at
+         FROM emergency_contacts
+         WHERE user_id = $1
+         ORDER BY created_at ASC`,
+        [userId]
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        name: r.name,
+        phone: r.phone,
+        relationship: r.relationship,
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      }));
+    }
+    return this.memory.emergencyContacts.filter((ec) => ec.userId === userId);
+  }
+
+  public async createEmergencyContact(data: {
+    userId: string;
+    name: string;
+    phone: string;
+    relationship?: string;
+  }): Promise<DbEmergencyContact> {
+    await this.waitForInit();
+    const id = `ec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const now = new Date().toISOString();
+    const name = data.name.trim().slice(0, 100);
+    const phone = data.phone.trim().slice(0, 255);
+    const relationship = (data.relationship || 'Family').trim().slice(0, 50) || 'Family';
+
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `INSERT INTO emergency_contacts (id, user_id, name, phone, relationship, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, user_id, name, phone, relationship, created_at`,
+        [id, data.userId, name, phone, relationship, now]
+      );
+      const r = res.rows[0];
+      return {
+        id: r.id,
+        userId: r.user_id,
+        name: r.name,
+        phone: r.phone,
+        relationship: r.relationship,
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      };
+    }
+
+    const contact: DbEmergencyContact = {
+      id,
+      userId: data.userId,
+      name,
+      phone,
+      relationship,
+      createdAt: now,
+    };
+    this.memory.emergencyContacts.push(contact);
+    return contact;
+  }
+
+  public async deleteEmergencyContact(id: string, userId: string): Promise<boolean> {
+    await this.waitForInit();
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `DELETE FROM emergency_contacts WHERE id = $1 AND user_id = $2`,
+        [id, userId]
+      );
+      return (res.rowCount ?? 0) > 0;
+    }
+    const lenBefore = this.memory.emergencyContacts.length;
+    this.memory.emergencyContacts = this.memory.emergencyContacts.filter(
+      (ec) => !(ec.id === id && ec.userId === userId)
+    );
+    return this.memory.emergencyContacts.length < lenBefore;
+  }
+
+  public async createAccidentDispatch(data: {
+    sourceType: 'report' | 'map_hazard';
+    sourceId: string;
+    reporterId: string | null;
+    plateNormalized?: string | null;
+    recipientGroup: 'owner' | 'my_contacts' | 'emergency';
+    recipientLabel: string;
+    recipientTarget?: string | null;
+    channel: string;
+    status: string;
+    detailsJson?: Record<string, any>;
+  }): Promise<DbAccidentDispatch> {
+    await this.waitForInit();
+    const id = `adisp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const now = new Date().toISOString();
+
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `INSERT INTO accident_dispatches (
+          id, source_type, source_id, reporter_id, plate_normalized,
+          recipient_group, recipient_label, recipient_target, channel, status, details_json, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING id, source_type, source_id, reporter_id, plate_normalized, recipient_group, recipient_label, recipient_target, channel, status, details_json, created_at`,
+        [
+          id,
+          data.sourceType,
+          data.sourceId,
+          data.reporterId,
+          data.plateNormalized || null,
+          data.recipientGroup,
+          data.recipientLabel.slice(0, 150),
+          data.recipientTarget ? data.recipientTarget.slice(0, 255) : null,
+          data.channel.slice(0, 30),
+          data.status.slice(0, 30),
+          JSON.stringify(data.detailsJson || {}),
+          now,
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: r.id,
+        sourceType: r.source_type,
+        sourceId: r.source_id,
+        reporterId: r.reporter_id,
+        plateNormalized: r.plate_normalized,
+        recipientGroup: r.recipient_group,
+        recipientLabel: r.recipient_label,
+        recipientTarget: r.recipient_target,
+        channel: r.channel,
+        status: r.status,
+        detailsJson: typeof r.details_json === 'string' ? JSON.parse(r.details_json) : r.details_json || {},
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      };
+    }
+
+    const row: DbAccidentDispatch = {
+      id,
+      sourceType: data.sourceType,
+      sourceId: data.sourceId,
+      reporterId: data.reporterId,
+      plateNormalized: data.plateNormalized || null,
+      recipientGroup: data.recipientGroup,
+      recipientLabel: data.recipientLabel.slice(0, 150),
+      recipientTarget: data.recipientTarget ? data.recipientTarget.slice(0, 255) : null,
+      channel: data.channel.slice(0, 30),
+      status: data.status.slice(0, 30),
+      detailsJson: data.detailsJson || {},
+      createdAt: now,
+    };
+    this.memory.accidentDispatches.unshift(row);
+    return row;
   }
 
   // OWNERSHIP VERIFICATION (RULE 4)
@@ -2143,7 +2445,7 @@ class DatabaseService {
 
   public async createReport(data: {
     plateNormalized: string;
-    category: 'vehicle_condition' | 'driver_behaviour' | 'road_violation';
+    category: 'vehicle_condition' | 'driver_behaviour' | 'road_violation' | 'emergency';
     issueCode: string;
     issueTitle: string;
     customNote?: string;
@@ -2209,7 +2511,7 @@ class DatabaseService {
             r.dispute_reason,
             r.abuse_reason,
             r.created_at,
-            COALESCE(v.plate_display, u.default_plate, r.plate_normalized) as plate_display,
+            COALESCE(v.plate_display, r.plate_normalized) as plate_display,
             COALESCE(CONCAT(v.make, ' ', v.model), 'Registered Vehicle') as vehicle_make_model,
             EXISTS(
               SELECT 1 FROM delivery_logs dl 
@@ -2300,7 +2602,7 @@ class DatabaseService {
 
       return {
         id: r.id,
-        plateDisplay: veh ? veh.plateDisplay : (currentUser?.defaultPlate || r.plateNormalized),
+        plateDisplay: veh ? veh.plateDisplay : r.plateNormalized,
         vehicleMakeModel: veh ? `${veh.make} ${veh.model}` : 'Vehicle',
         category: r.category,
         issueCode: r.issueCode,
@@ -2441,6 +2743,21 @@ class DatabaseService {
     };
     this.memory.deliveryLogs.push(log);
     return log;
+  }
+
+  public async hasDeliveryLogForUser(reportId: string, userId: string): Promise<boolean> {
+    await this.waitForInit();
+    if (!reportId || !userId) return false;
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `SELECT 1 FROM delivery_logs WHERE report_id = $1 AND recipient_user_id = $2 LIMIT 1`,
+        [reportId, userId]
+      );
+      return res.rows.length > 0;
+    }
+    return this.memory.deliveryLogs.some(
+      (dl) => dl.reportId === reportId && dl.recipientUserId === userId
+    );
   }
 
   public async createAuditLog(data: {
@@ -2584,7 +2901,7 @@ class DatabaseService {
         ALTER TABLE map_hazards ADD COLUMN IF NOT EXISTS reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL;
         DROP VIEW IF EXISTS map_hazards_public;
         ALTER TABLE map_hazards ALTER COLUMN area TYPE TEXT;
-        DELETE FROM map_hazards WHERE id = 'hz_user_1795366651936_ja3w';
+        DELETE FROM map_hazards WHERE id IN ('hz_user_1795366651936_ja3w', 'hz_user_1795366195192_39f3') OR area ILIKE '%Humo Street%' OR description ILIKE '%Humo Street%';
       `);
 
       const countRes = await this.pool.query('SELECT COUNT(*)::int AS cnt FROM map_hazards');
@@ -2612,16 +2929,92 @@ class DatabaseService {
             ]
           );
         }
-      } else if (needsAnalysisBackfill) {
-        for (const h of SEED_MAP_HAZARDS) {
-          await this.pool.query(
-            `UPDATE map_hazards SET false_report_count = $2, being_solved_count = $3 WHERE id = $1`,
-            [h.id, h.falseReportCount, h.beingSolvedCount]
+      } else {
+        await Promise.all(
+          SEED_MAP_HAZARDS.map((h) =>
+            this.pool!.query(
+              needsAnalysisBackfill
+                ? `UPDATE map_hazards SET lat = $2, lon = $3, false_report_count = $4, being_solved_count = $5 WHERE id = $1`
+                : `UPDATE map_hazards SET lat = $2, lon = $3 WHERE id = $1 AND (ABS(lat - $2) > 0.000005 OR ABS(lon - $3) > 0.000005)`,
+              needsAnalysisBackfill
+                ? [h.id, h.lat, h.lon, h.falseReportCount, h.beingSolvedCount]
+                : [h.id, h.lat, h.lon]
+            )
+          )
+        );
+
+        // Snap any existing user-pinned DB hazards onto the nearest drivable road centerline
+        const userRowsRes = await this.pool.query(
+          `SELECT id, lat, lon FROM map_hazards WHERE is_user_pinned = true`
+        );
+        if (userRowsRes.rows.length > 0) {
+          await Promise.allSettled(
+            userRowsRes.rows.map(async (row) => {
+              const rowLat = Number(row.lat);
+              const rowLon = Number(row.lon);
+              if (!Number.isFinite(rowLat) || !Number.isFinite(rowLon)) return;
+              const snapped = await snapPointToRoad(rowLat, rowLon);
+              if (
+                snapped.snapped &&
+                (Math.abs(snapped.lat - rowLat) > 0.000005 ||
+                  Math.abs(snapped.lon - rowLon) > 0.000005)
+              ) {
+                await this.pool!.query(
+                  `UPDATE map_hazards SET lat = $2, lon = $3 WHERE id = $1`,
+                  [row.id, snapped.lat, snapped.lon]
+                );
+              }
+            })
           );
         }
       }
     } catch (err: any) {
       console.warn('⚠️ [Driver Ping DB] Notice during map_hazards setup:', err?.message || err);
+    }
+  }
+
+  private async ensureEmergencyAndDispatchTables(): Promise<void> {
+    if (!this.pool) return;
+    try {
+      await this.pool.query(`
+        CREATE TABLE IF NOT EXISTS emergency_contacts (
+          id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name VARCHAR(100) NOT NULL,
+          phone VARCHAR(255) NOT NULL,
+          relationship VARCHAR(50) NOT NULL DEFAULT 'Family',
+          created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_emergency_contacts_user ON emergency_contacts(user_id);
+
+        CREATE TABLE IF NOT EXISTS accident_dispatches (
+          id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+          source_type VARCHAR(20) NOT NULL CHECK (source_type IN ('report', 'map_hazard')),
+          source_id TEXT NOT NULL,
+          reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          plate_normalized VARCHAR(20),
+          recipient_group VARCHAR(30) NOT NULL CHECK (recipient_group IN ('owner', 'my_contacts', 'emergency')),
+          recipient_label VARCHAR(150) NOT NULL,
+          recipient_target VARCHAR(255),
+          channel VARCHAR(30) NOT NULL,
+          status VARCHAR(30) NOT NULL,
+          details_json JSONB,
+          created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_accident_dispatches_source ON accident_dispatches(source_type, source_id);
+        CREATE INDEX IF NOT EXISTS idx_accident_dispatches_reporter ON accident_dispatches(reporter_id);
+      `);
+
+      for (const ec of SEED_EMERGENCY_CONTACTS) {
+        await this.pool.query(
+          `INSERT INTO emergency_contacts (id, user_id, name, phone, relationship, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (id) DO NOTHING`,
+          [ec.id, ec.userId, ec.name, ec.phone, ec.relationship, ec.createdAt]
+        );
+      }
+    } catch (err: any) {
+      console.warn('⚠️ [Driver Ping DB] Notice during emergency_contacts/accident_dispatches setup:', err?.message || err);
     }
   }
 
@@ -2641,6 +3034,8 @@ class DatabaseService {
         ALTER TABLE IF EXISTS system_config ENABLE ROW LEVEL SECURITY;
         ALTER TABLE IF EXISTS map_hazards ENABLE ROW LEVEL SECURITY;
         ALTER TABLE IF EXISTS map_hazard_votes ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE IF EXISTS emergency_contacts ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE IF EXISTS accident_dispatches ENABLE ROW LEVEL SECURITY;
 
         DO $$
         BEGIN
@@ -2648,7 +3043,9 @@ class DatabaseService {
              AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
             REVOKE ALL ON TABLE users, otps, vehicles, vehicle_drivers, trusted_contacts,
               ownership_verifications, reports, delivery_logs, audit_logs, system_config,
-              map_hazards, map_hazard_votes FROM anon, authenticated;
+              map_hazards, map_hazard_votes, emergency_contacts, accident_dispatches FROM anon, authenticated;
+            REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
 
             GRANT SELECT (id) ON TABLE map_hazards TO authenticated;
             GRANT INSERT (id, kind, title, description, area, province, lat, lon, severity, image_url, reporter_id) ON TABLE map_hazards TO authenticated;
@@ -2661,7 +3058,11 @@ class DatabaseService {
               ON map_hazards
               FOR INSERT
               TO authenticated
-              WITH CHECK (reporter_id IS NOT NULL AND reporter_id = auth.uid()::text);
+              WITH CHECK (
+                reporter_id IS NOT NULL
+                AND reporter_id = auth.uid()::text
+                AND char_length(trim(title)) >= 2
+              );
 
             DROP POLICY IF EXISTS map_hazards_delete_own_reporter ON map_hazards;
             CREATE POLICY map_hazards_delete_own_reporter
@@ -2877,23 +3278,148 @@ class DatabaseService {
   ) {
     let next: { unsolved: boolean; false_report: boolean; being_solved: boolean };
     if (curr[clicked]) {
-      // Pressing the same active button again removes its vote point
-      next = { ...curr, [clicked]: false };
-    } else if (clicked === 'false_report') {
-      // Switching to False Report transfers any active True vote(s) to False Report
-      next = { unsolved: false, false_report: true, being_solved: false };
-    } else if (clicked === 'unsolved') {
-      // Picking True & Unsolved transfers from False Report if active, while keeping True & Solved if active
-      next = { unsolved: true, false_report: false, being_solved: curr.being_solved };
+      // Pressing the same active button again removes the user's single vote
+      next = { unsolved: false, false_report: false, being_solved: false };
     } else {
-      // Picking True & Solved transfers from False Report if active, while keeping True & Unsolved if active
-      next = { unsolved: curr.unsolved, false_report: false, being_solved: true };
+      // Strictly one active vote across all 3 buttons: transfer from any previous vote to the clicked button
+      next = {
+        unsolved: clicked === 'unsolved',
+        false_report: clicked === 'false_report',
+        being_solved: clicked === 'being_solved',
+      };
     }
 
     const dUnsolved = (next.unsolved ? 1 : 0) - (curr.unsolved ? 1 : 0);
     const dFalse = (next.false_report ? 1 : 0) - (curr.false_report ? 1 : 0);
     const dSolved = (next.being_solved ? 1 : 0) - (curr.being_solved ? 1 : 0);
     return { next, dUnsolved, dFalse, dSolved };
+  }
+
+  public async getRawMapHazardById(
+    id: string,
+    viewerUserId?: string | null
+  ): Promise<{
+    hazard: DbMapHazard;
+    reporterId: string | null;
+    kind: string;
+    area: string;
+    province: string;
+  } | null> {
+    await this.waitForInit();
+    if (!id) return null;
+
+    if (this.isUsingPostgres()) {
+      const res = await this.pool!.query(
+        `SELECT id, kind, title, description, area, province, lat, lon, severity, confirmations, false_report_count, being_solved_count, image_url, reporter_id, is_user_pinned, created_at
+         FROM map_hazards
+         WHERE id = $1`,
+        [id]
+      );
+      if (res.rows.length === 0) return null;
+      const row = res.rows[0];
+      return {
+        hazard: this.mapHazardRow(row, viewerUserId),
+        reporterId: row.reporter_id || null,
+        kind: row.kind,
+        area: row.area,
+        province: row.province,
+      };
+    }
+
+    const found = this.memory.mapHazards.find((h) => h.id === id);
+    if (!found) return null;
+    return {
+      hazard: this.toPublicMemoryHazard(found, viewerUserId),
+      reporterId: found.reporterId || null,
+      kind: found.kind,
+      area: found.area,
+      province: found.province,
+    };
+  }
+
+  public async previewDemoHazardAnalysisVote(
+    id: string,
+    status: 'unsolved' | 'being_solved' | 'false_report',
+    currentVote?: { unsolved?: boolean; false_report?: boolean; being_solved?: boolean } | null,
+    viewerUserId?: string | null,
+    clientHazardSnapshot?: Partial<DbMapHazard> | null
+  ): Promise<{
+    hazard: DbMapHazard;
+    userVote: { unsolved: boolean; false_report: boolean; being_solved: boolean };
+  } | null> {
+    await this.waitForInit();
+    let baseHazard: DbMapHazard | null = null;
+
+    if (!id.startsWith('demo_hz_')) {
+      const raw = await this.getRawMapHazardById(id, viewerUserId);
+      if (raw) {
+        baseHazard = raw.hazard;
+      }
+    }
+
+    if (!baseHazard && clientHazardSnapshot && typeof clientHazardSnapshot === 'object') {
+      baseHazard = {
+        id,
+        kind:
+          clientHazardSnapshot.kind === 'pothole' ||
+          clientHazardSnapshot.kind === 'accident' ||
+          clientHazardSnapshot.kind === 'traffic' ||
+          clientHazardSnapshot.kind === 'alert'
+            ? clientHazardSnapshot.kind
+            : 'alert',
+        title: typeof clientHazardSnapshot.title === 'string' ? clientHazardSnapshot.title : 'Road Hazard',
+        description:
+          typeof clientHazardSnapshot.description === 'string' ? clientHazardSnapshot.description : '',
+        area: typeof clientHazardSnapshot.area === 'string' ? clientHazardSnapshot.area : 'South Africa',
+        province: typeof clientHazardSnapshot.province === 'string' ? clientHazardSnapshot.province : 'GP',
+        lat: Number(clientHazardSnapshot.lat || -26.2041),
+        lon: Number(clientHazardSnapshot.lon || 28.0473),
+        severity:
+          clientHazardSnapshot.severity === 'low' || clientHazardSnapshot.severity === 'high'
+            ? clientHazardSnapshot.severity
+            : 'medium',
+        confirmations: Math.max(0, Number(clientHazardSnapshot.confirmations ?? 1)),
+        falseReportCount: Math.max(0, Number(clientHazardSnapshot.falseReportCount ?? 0)),
+        beingSolvedCount: Math.max(0, Number(clientHazardSnapshot.beingSolvedCount ?? 0)),
+        imageUrl: typeof clientHazardSnapshot.imageUrl === 'string' ? clientHazardSnapshot.imageUrl : null,
+        isUserPinned: Boolean(clientHazardSnapshot.isUserPinned ?? true),
+        canDelete: Boolean(clientHazardSnapshot.canDelete ?? true),
+        createdAt:
+          typeof clientHazardSnapshot.createdAt === 'string'
+            ? clientHazardSnapshot.createdAt
+            : new Date().toISOString(),
+      };
+    } else if (baseHazard && clientHazardSnapshot && typeof clientHazardSnapshot === 'object') {
+      baseHazard = {
+        ...baseHazard,
+        confirmations: Math.max(0, Number(clientHazardSnapshot.confirmations ?? baseHazard.confirmations)),
+        falseReportCount: Math.max(0, Number(clientHazardSnapshot.falseReportCount ?? baseHazard.falseReportCount)),
+        beingSolvedCount: Math.max(0, Number(clientHazardSnapshot.beingSolvedCount ?? baseHazard.beingSolvedCount)),
+      };
+    }
+
+    if (!baseHazard) return null;
+
+    const rawUnsolved = Boolean(currentVote?.unsolved);
+    const rawFalse = !rawUnsolved && Boolean(currentVote?.false_report);
+    const rawSolved = !rawUnsolved && !rawFalse && Boolean(currentVote?.being_solved);
+    const curr = {
+      unsolved: rawUnsolved,
+      false_report: rawFalse,
+      being_solved: rawSolved,
+    };
+
+    const { next, dUnsolved, dFalse, dSolved } = this.computeNextVoteState(curr, status);
+
+    return {
+      hazard: {
+        ...baseHazard,
+        confirmations: Math.max(0, (baseHazard.confirmations || 0) + dUnsolved),
+        falseReportCount: Math.max(0, (baseHazard.falseReportCount || 0) + dFalse),
+        beingSolvedCount: Math.max(0, (baseHazard.beingSolvedCount || 0) + dSolved),
+      },
+      userVote: next,
+    };
   }
 
   public async voteMapHazardAnalysis(

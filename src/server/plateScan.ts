@@ -36,7 +36,7 @@ export const SA_PLATE_PROVINCES: Record<
 > = {
   GP: { name: 'Gauteng', mark: 'GP', position: 'suffix', ocrMarks: ['GP'] },
   WC: { name: 'Western Cape', mark: 'CA', position: 'prefix', ocrMarks: ['CA', 'CAA', 'CAB', 'CAC', 'CAD', 'CY', 'WC'] },
-  KZN: { name: 'KwaZulu-Natal', mark: 'ND', position: 'prefix', ocrMarks: ['ND', 'NP', 'NU', 'NT', 'NUR', 'ZN', 'KZN'] },
+  KZN: { name: 'KwaZulu-Natal', mark: 'ZN', position: 'suffix', ocrMarks: ['ZN', 'KZN', 'ND', 'NP', 'NU', 'NT', 'NUR'] },
   EC: { name: 'Eastern Cape', mark: 'EC', position: 'suffix', ocrMarks: ['EC', 'CB', 'CBB'] },
   FS: { name: 'Free State', mark: 'FS', position: 'suffix', ocrMarks: ['FS'] },
   MP: { name: 'Mpumalanga', mark: 'MP', position: 'suffix', ocrMarks: ['MP'] },
@@ -93,13 +93,17 @@ export function stripProvinceMark(registration: string, provinceCode: string | n
   const isMark = (token: string) => meta.ocrMarks.includes(token) || token === meta.mark;
 
   if (meta.position === 'prefix') {
-    // Western Cape / KwaZulu-Natal print the mark first (CA 812-482, ND 913-317).
+    // Western Cape prints the mark first (CA 812-482).
     if (isMark(tokens[0])) tokens.shift();
     const tail = tokens[tokens.length - 1];
     if (tokens.length > 1 && (tail === 'WC' || tail === 'ZN' || tail === 'KZN')) tokens.pop();
-  } else if (isMark(tokens[tokens.length - 1])) {
-    // GP, EC, FS, MP, LP, NW and NC append the mark (CF 10 VD GP, BKS 214 L).
-    tokens.pop();
+  } else {
+    // GP, ZN/KZN, EC, FS, MP, LP, NW and NC append the mark (CF 10 VD GP, BB 12 CD ZN, BKS 214 L).
+    if (isMark(tokens[tokens.length - 1])) {
+      tokens.pop();
+    } else if (provinceCode === 'KZN' && tokens.length > 1 && isMark(tokens[0])) {
+      tokens.shift();
+    }
   }
 
   return tokens.join(' ');

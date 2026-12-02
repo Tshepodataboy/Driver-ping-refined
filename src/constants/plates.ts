@@ -109,8 +109,8 @@ export const OFFICIAL_NUMBER_PLATES: NumberPlateOption[] = [
     categoryTag: 'Registered Vehicle',
   },
   {
-    plateDisplay: 'NUR 18083',
-    rawRegistration: '18083',
+    plateDisplay: 'BB 12 CD ZN',
+    rawRegistration: 'BB 12 CD',
     provinceCode: 'ZN',
     provinceName: 'KwaZulu-Natal',
     vehicleName: 'Umhlanga / Durban North',

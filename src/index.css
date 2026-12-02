@@ -17,149 +17,122 @@
 
 /* Custom crimson immersion background */
 .bg-crimson-gradient {
-  background: radial-gradient(circle at 50% 20%, #B81D39 0%, #941329 55%, #6B0C1D 100%);
+  background: radial-gradient(circle at 50% 12%, #B81D39 0%, #941329 52%, #6B0C1D 100%);
 }
 
 .crimson-card-shadow {
-  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45), 0 8px 24px -4px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 12px 32px -10px rgba(32, 4, 10, 0.36), 0 2px 8px -2px rgba(0, 0, 0, 0.16);
 }
 
 .crimson-soft-glow {
-  box-shadow: 0 10px 30px rgba(184, 29, 57, 0.4);
+  box-shadow: 0 8px 24px rgba(184, 29, 57, 0.35);
 }
 
 /* =========================================================================
-   LIGHT & DARK MODE THEME CARD SYSTEM
+   LIGHT & DARK MODE THEME CARD SYSTEM (Clean Matte Architectural Styling)
    ========================================================================= */
 
-/* LIGHT MODE: White Cards with Dark Text */
+/* LIGHT MODE: Crisp Matte White/Off-White Cards for non-form surfaces */
 html:not(.dark) .glass-card,
 html:not(.dark) .glass-card-subtle,
-html:not(.dark) .glass-modal,
 html:not(.dark) .card-textured,
-html:not(.dark) .pro-form-card,
 html:not(.dark) .card-vibrant,
 .light .glass-card,
 .light .glass-card-subtle,
-.light .glass-modal,
 .light .card-textured,
-.light .pro-form-card,
 .light .card-vibrant {
-  background-color: #FAF8F6 !important;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.85)), url('/assets/aistudio/image_55801d9a.png') !important;
-  background-repeat: repeat !important;
-  background-size: 64px 64px !important;
-  background-position: center !important;
-  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  background-color: #FFFFFF !important;
+  background-image: none !important;
+  border: 1px solid rgba(17, 24, 39, 0.09) !important;
   color: #111827 !important;
-  box-shadow: 0 20px 48px -10px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: 0 10px 30px -10px rgba(32, 4, 10, 0.3), 0 2px 6px rgba(0, 0, 0, 0.08) !important;
 }
 
-html:not(.dark) .pro-form-card,
-.light .pro-form-card {
-  border-radius: 32px !important;
+/* ALL FORMS & MODALS: Unified minimalist Login-form geometry following Light/Dark mode */
+.glass-modal,
+.pro-form-card {
+  background-color: #FFFFFF !important;
+  background-image: none !important;
+  border: 1px solid rgba(17, 24, 39, 0.1) !important;
+  color: #111827 !important;
+  border-radius: 30px !important;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18) !important;
 }
 
-html:not(.dark) .pro-squircle,
-.light .pro-squircle {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
+.pro-squircle {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
   background-color: #F3F4F6;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  border: 1px solid rgba(17, 24, 39, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #111827;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
-html:not(.dark) .pro-input,
-.light .pro-input {
-  background-color: #F9FAFB !important;
-  border: 1px solid rgba(0, 0, 0, 0.1) !important;
+.pro-input {
+  background-color: #F3F4F6 !important;
+  border: 1px solid rgba(17, 24, 39, 0.1) !important;
   color: #111827 !important;
+  border-radius: 16px !important;
 }
-html:not(.dark) .pro-input:focus,
-.light .pro-input:focus {
+.pro-input::placeholder {
+  color: rgba(17, 24, 39, 0.4) !important;
+}
+.pro-input:focus {
   background-color: #FFFFFF !important;
-  border-color: #941329 !important;
+  border-color: rgba(17, 24, 39, 0.35) !important;
 }
 
-/* Light mode text adaptions inside pro-form-card and glass-card */
+/* Light mode headings inside cards & forms */
 html:not(.dark) .glass-card h1,
 html:not(.dark) .glass-card h2,
 html:not(.dark) .glass-card h3,
 html:not(.dark) .glass-card h4,
-html:not(.dark) .glass-modal h1,
-html:not(.dark) .glass-modal h2,
-html:not(.dark) .glass-modal h3,
-html:not(.dark) .glass-modal h4,
-html:not(.dark) .pro-form-card h1,
-html:not(.dark) .pro-form-card h2,
-html:not(.dark) .pro-form-card h3,
-html:not(.dark) .pro-form-card h4,
 .light .glass-card h1,
 .light .glass-card h2,
 .light .glass-card h3,
 .light .glass-card h4,
-.light .glass-modal h1,
-.light .glass-modal h2,
-.light .glass-modal h3,
-.light .glass-modal h4,
-.light .pro-form-card h1,
-.light .pro-form-card h2,
-.light .pro-form-card h3,
-.light .pro-form-card h4 {
+.glass-modal h1,
+.glass-modal h2,
+.glass-modal h3,
+.glass-modal h4,
+.pro-form-card h1,
+.pro-form-card h2,
+.pro-form-card h3,
+.pro-form-card h4 {
   color: #111827 !important;
 }
 
-/* DARK MODE: Black/Graphite Cards with White Text */
-.dark .glass-card,
-.dark .glass-card-subtle,
 .dark .glass-modal,
-.dark .card-textured,
-.dark .pro-form-card,
-.dark .card-vibrant {
-  background-color: #1A1C20 !important;
-  background-image: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.05) 0%, transparent 60%) !important;
-  color: #FFFFFF !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.75), 0 8px 24px -4px rgba(0, 0, 0, 0.5) !important;
-}
-
 .dark .pro-form-card {
-  border-radius: 32px !important;
+  background-color: #161618 !important;
+  background-image: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75) !important;
 }
 
 .dark .pro-squircle {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  background-color: #26282E;
+  background-color: #242426;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   color: #FFFFFF;
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.15), 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .dark .pro-input {
-  background-color: #131417 !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background-color: #242426 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
   color: #FFFFFF !important;
 }
+.dark .pro-input::placeholder {
+  color: rgba(255, 255, 255, 0.35) !important;
+}
 .dark .pro-input:focus {
-  background-color: #17181D !important;
-  border-color: rgba(255, 255, 255, 0.35) !important;
+  background-color: #242426 !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
 }
 
-/* Dark mode text and nested containers inside glass-card & glass-modal */
-.dark .glass-card h1,
-.dark .glass-card h2,
-.dark .glass-card h3,
-.dark .glass-card h4,
 .dark .glass-modal h1,
 .dark .glass-modal h2,
 .dark .glass-modal h3,
@@ -171,40 +144,49 @@ html:not(.dark) .pro-form-card h4,
   color: #FFFFFF !important;
 }
 
-.dark .glass-card p,
-.dark .glass-modal p {
+/* DARK MODE: Matte Graphite Cards with Clean Hairline Borders */
+.dark .glass-card,
+.dark .glass-card-subtle,
+.dark .card-textured,
+.dark .card-vibrant {
+  background-color: #1A1C20 !important;
+  background-image: none !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.7) !important;
+}
+
+/* Dark mode text and nested containers inside glass-card */
+.dark .glass-card h1,
+.dark .glass-card h2,
+.dark .glass-card h3,
+.dark .glass-card h4 {
+  color: #FFFFFF !important;
+}
+
+.dark .glass-card p {
   color: rgba(255, 255, 255, 0.65) !important;
 }
 
 .dark .glass-card .text-gray-950,
 .dark .glass-card .text-gray-900,
 .dark .glass-card .text-gray-800,
-.dark .glass-card .text-gray-700,
-.dark .glass-modal .text-gray-950,
-.dark .glass-modal .text-gray-900,
-.dark .glass-modal .text-gray-800,
-.dark .glass-modal .text-gray-700 {
+.dark .glass-card .text-gray-700 {
   color: #FFFFFF !important;
 }
 
 .dark .glass-card .text-gray-600,
-.dark .glass-card .text-gray-500,
-.dark .glass-modal .text-gray-600,
-.dark .glass-modal .text-gray-500 {
+.dark .glass-card .text-gray-500 {
   color: rgba(255, 255, 255, 0.65) !important;
 }
 
-.dark .glass-card .text-gray-400,
-.dark .glass-modal .text-gray-400 {
+.dark .glass-card .text-gray-400 {
   color: rgba(255, 255, 255, 0.45) !important;
 }
 
 .dark .glass-card .bg-gray-50,
 .dark .glass-card .bg-gray-100,
-.dark .glass-card .bg-gray-200,
-.dark .glass-modal .bg-gray-50,
-.dark .glass-modal .bg-gray-100,
-.dark .glass-modal .bg-gray-200 {
+.dark .glass-card .bg-gray-200 {
   background-color: #131417 !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
   color: #FFFFFF !important;
@@ -212,28 +194,20 @@ html:not(.dark) .pro-form-card h4,
 
 .dark .glass-card .border-gray-100,
 .dark .glass-card .border-gray-200,
-.dark .glass-card .border-gray-300,
-.dark .glass-modal .border-gray-100,
-.dark .glass-modal .border-gray-200,
-.dark .glass-modal .border-gray-300 {
+.dark .glass-card .border-gray-300 {
   border-color: rgba(255, 255, 255, 0.1) !important;
 }
 
 .dark .glass-card input,
 .dark .glass-card textarea,
-.dark .glass-card select,
-.dark .glass-modal input,
-.dark .glass-modal textarea,
-.dark .glass-modal select {
+.dark .glass-card select {
   background-color: #131417 !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   color: #FFFFFF !important;
 }
 
 .dark .glass-card input::placeholder,
-.dark .glass-card textarea::placeholder,
-.dark .glass-modal input::placeholder,
-.dark .glass-modal textarea::placeholder {
+.dark .glass-card textarea::placeholder {
   color: rgba(255, 255, 255, 0.35) !important;
 }
 
@@ -259,18 +233,15 @@ html:not(.dark) .pro-form-card h4,
 /* Fluid Aurora Red Mesh Gradient Card (User rule: All red cards remain the same in both modes) */
 .report-aurora-card {
   position: relative !important;
-  background-color: #4C0617 !important;
+  background-color: #58081A !important;
   background-image:
-    radial-gradient(ellipse 90% 75% at 80% 15%, rgba(244, 63, 94, 0.65) 0%, transparent 60%),
-    radial-gradient(ellipse 75% 65% at 15% 85%, rgba(190, 18, 60, 0.6) 0%, transparent 58%),
-    radial-gradient(circle at 35% 25%, rgba(251, 113, 133, 0.45) 0%, transparent 45%),
-    radial-gradient(circle at 85% 85%, rgba(45, 2, 9, 0.85) 0%, transparent 55%),
-    linear-gradient(145deg, #7F0E28 0%, #58081A 45%, #35040F 100%) !important;
+    radial-gradient(ellipse 85% 70% at 85% 15%, rgba(225, 29, 72, 0.48) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 60% at 15% 88%, rgba(184, 29, 57, 0.45) 0%, transparent 58%),
+    linear-gradient(150deg, #8B112B 0%, #63091D 52%, #3D0512 100%) !important;
   color: #FFFFFF !important;
-  border: 1px solid rgba(255, 255, 255, 0.24) !important;
-  box-shadow: 0 24px 60px -12px rgba(25, 2, 7, 0.8),
-              0 8px 24px -4px rgba(0, 0, 0, 0.4),
-              inset 0 1px 1px 0 rgba(255, 255, 255, 0.38) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 16px 40px -12px rgba(25, 2, 7, 0.65),
+              0 4px 12px rgba(0, 0, 0, 0.25) !important;
   overflow: hidden !important;
 }
 

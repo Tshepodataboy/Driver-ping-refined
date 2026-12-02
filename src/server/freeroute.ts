@@ -5,11 +5,14 @@
  * falls outside FreeRoute's primary regional graph index.
  */
 
+import { isIP } from 'node:net';
+
 export type HazardKind = 'pothole' | 'accident' | 'traffic' | 'alert';
 
 export interface GeocodePlace {
   label: string;
   shortLabel: string;
+  streetLabel?: string;
   lat: number;
   lon: number;
   countryCode?: string;
@@ -24,6 +27,8 @@ export interface RouteStep {
   distanceMeters: number;
   durationSeconds: number;
   name?: string;
+  lat?: number;
+  lon?: number;
 }
 
 export interface ComputedRoute {
@@ -80,7 +85,6 @@ export async function checkFreeRouteHealth(): Promise<{
   reachable: boolean;
   provider: string;
   baseUrl: string;
-  keyPrefix: string | null;
 }> {
   const key = getFreeRouteApiKey();
   let reachable = false;
@@ -97,7 +101,6 @@ export async function checkFreeRouteHealth(): Promise<{
     reachable,
     provider: 'FreeRoute Maps API',
     baseUrl: FREEROUTE_BASE_URL,
-    keyPrefix: key ? `${key.slice(0, 8)}...` : null,
   };
 }
 
@@ -112,6 +115,36 @@ function formatShortPlaceLabel(full: string): string {
     .filter(Boolean);
   if (parts.length <= 2) return parts.join(', ');
   return `${parts[0]}, ${parts[1]}`;
+}
+
+function cleanDisplayAddress(full: string): string {
+  const parts = full
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s && !/^south africa$/i.test(s) && !/^\d{4}$/.test(s));
+  return parts.slice(0, 4).join(', ') || full.trim();
+}
+
+function buildStreetAddressFromOsm(addr: Record<string, any> | undefined, fallbackLabel: string): string {
+  if (!addr || typeof addr !== 'object') {
+    return cleanDisplayAddress(fallbackLabel);
+  }
+  const road = [addr.house_number, addr.road || addr.pedestrian || addr.footway || addr.highway]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const primary = road || addr.amenity || addr.building || addr.junction || '';
+  const suburb = addr.suburb || addr.neighbourhood || addr.quarter || addr.residential || '';
+  const city = addr.city || addr.town || addr.municipality || addr.village || addr.county || '';
+
+  const parts: string[] = [];
+  for (const part of [primary, suburb, city]) {
+    const clean = typeof part === 'string' ? part.trim() : '';
+    if (clean && !parts.some((existing) => existing.toLowerCase() === clean.toLowerCase())) {
+      parts.push(clean);
+    }
+  }
+  return parts.length > 0 ? parts.join(', ') : cleanDisplayAddress(fallbackLabel);
 }
 
 export async function geocodePlaces(query: string, limit = 6): Promise<GeocodePlace[]> {
@@ -215,12 +248,75 @@ export async function geocodePlaces(query: string, limit = 6): Promise<GeocodePl
   return results.slice(0, safeLimit);
 }
 
-export async function reverseGeocodePoint(lat: number, lon: number): Promise<GeocodePlace | null> {
+export interface SnapRoadResult {
+  lat: number;
+  lon: number;
+  distanceMeters: number;
+  roadName?: string;
+  snapped: boolean;
+}
+
+export async function snapPointToRoad(
+  lat: number,
+  lon: number,
+  options: { maxSnapDistanceMeters?: number } = {}
+): Promise<SnapRoadResult> {
+  const maxSnapDistanceMeters = options.maxSnapDistanceMeters ?? 50_000;
+  try {
+    const osrmUrl = `https://router.project-osrm.org/nearest/v1/driving/${lon},${lat}?number=1`;
+    const res = await fetch(osrmUrl, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const wp = Array.isArray(data?.waypoints) ? data.waypoints[0] : null;
+      const loc = Array.isArray(wp?.location) ? wp.location : null;
+      const snappedLon = loc ? Number(loc[0]) : NaN;
+      const snappedLat = loc ? Number(loc[1]) : NaN;
+      const distanceMeters = Number(wp?.distance ?? 0);
+      const roadName =
+        typeof wp?.name === 'string' && wp.name.trim() ? wp.name.trim() : undefined;
+
+      if (
+        Number.isFinite(snappedLat) &&
+        Number.isFinite(snappedLon) &&
+        distanceMeters <= maxSnapDistanceMeters
+      ) {
+        return {
+          lat: Number(snappedLat.toFixed(6)),
+          lon: Number(snappedLon.toFixed(6)),
+          distanceMeters: Number.isFinite(distanceMeters) ? distanceMeters : 0,
+          roadName,
+          snapped: true,
+        };
+      }
+    }
+  } catch {
+    // Fall through to original coordinates
+  }
+
+  return {
+    lat,
+    lon,
+    distanceMeters: 0,
+    snapped: false,
+  };
+}
+
+export async function reverseGeocodePoint(
+  lat: number,
+  lon: number,
+  options: { snapToRoad?: boolean } = {}
+): Promise<GeocodePlace | null> {
+  const roadSnap = options.snapToRoad ? await snapPointToRoad(lat, lon) : null;
+  const targetLat = roadSnap ? roadSnap.lat : lat;
+  const targetLon = roadSnap ? roadSnap.lon : lon;
   const key = getFreeRouteApiKey();
 
   if (key) {
     try {
-      const params = new URLSearchParams({ lon: String(lon), lat: String(lat) });
+      const params = new URLSearchParams({ lon: String(targetLon), lat: String(targetLat) });
       const frRes = await fetch(`${FREEROUTE_BASE_URL}/v1/geocode/reverse?${params.toString()}`, {
         headers: {
           'X-API-Key': key,
@@ -234,15 +330,28 @@ export async function reverseGeocodePoint(lat: number, lon: number): Promise<Geo
         const feat = Array.isArray(data?.features) ? data.features[0] : null;
         if (feat?.geometry?.coordinates) {
           const props = feat.properties || {};
-          const label = String(props.label || props.name || `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+          const label = String(props.label || props.name || `${targetLat.toFixed(4)}, ${targetLon.toFixed(4)}`);
           const provinceName = props.region || props.macroregion || props.state || undefined;
           const cityName =
             props.locality || props.localadmin || props.county || props.city || undefined;
+          const streetLine =
+            [props.housenumber, props.street || props.name].filter(Boolean).join(' ').trim() ||
+            roadSnap?.roadName ||
+            '';
+          const streetParts: string[] = [];
+          for (const part of [streetLine, props.neighbourhood || props.locality, props.county || props.city]) {
+            const clean = typeof part === 'string' ? part.trim() : '';
+            if (clean && !streetParts.some((p) => p.toLowerCase() === clean.toLowerCase())) {
+              streetParts.push(clean);
+            }
+          }
+          const streetLabel = streetParts.length > 0 ? streetParts.join(', ') : cleanDisplayAddress(label);
           return {
             label,
             shortLabel: formatShortPlaceLabel(label),
-            lat: Number(feat.geometry.coordinates[1]),
-            lon: Number(feat.geometry.coordinates[0]),
+            streetLabel,
+            lat: options.snapToRoad ? targetLat : Number(feat.geometry.coordinates[1]),
+            lon: options.snapToRoad ? targetLon : Number(feat.geometry.coordinates[0]),
             countryCode: props.countrycode || undefined,
             provinceName: provinceName ? String(provinceName) : undefined,
             cityName: cityName ? String(cityName) : undefined,
@@ -259,8 +368,8 @@ export async function reverseGeocodePoint(lat: number, lon: number): Promise<Geo
     const params = new URLSearchParams({
       format: 'jsonv2',
       addressdetails: '1',
-      lat: String(lat),
-      lon: String(lon),
+      lat: String(targetLat),
+      lon: String(targetLon),
     });
     const nomRes = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
       headers: {
@@ -273,6 +382,9 @@ export async function reverseGeocodePoint(lat: number, lon: number): Promise<Geo
       const item: any = await nomRes.json();
       if (item?.display_name) {
         const addr = item.address || {};
+        if (!addr.road && roadSnap?.roadName) {
+          addr.road = roadSnap.roadName;
+        }
         const provinceName = addr.state || addr.province || addr.region || undefined;
         const cityName =
           addr.city ||
@@ -282,11 +394,13 @@ export async function reverseGeocodePoint(lat: number, lon: number): Promise<Geo
           addr.village ||
           addr.county ||
           undefined;
+        const fullLabel = String(item.display_name);
         return {
-          label: String(item.display_name),
-          shortLabel: formatShortPlaceLabel(String(item.display_name)),
-          lat,
-          lon,
+          label: fullLabel,
+          shortLabel: formatShortPlaceLabel(fullLabel),
+          streetLabel: buildStreetAddressFromOsm(addr, fullLabel),
+          lat: targetLat,
+          lon: targetLon,
           countryCode: item?.address?.country_code?.toUpperCase() || 'ZAF',
           provinceName: provinceName ? String(provinceName) : undefined,
           cityName: cityName ? String(cityName) : undefined,
@@ -298,11 +412,13 @@ export async function reverseGeocodePoint(lat: number, lon: number): Promise<Geo
     // Ignore
   }
 
+  const fallbackLabel = roadSnap?.roadName || `${targetLat.toFixed(5)}, ${targetLon.toFixed(5)}`;
   return {
-    label: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
-    shortLabel: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
-    lat,
-    lon,
+    label: fallbackLabel,
+    shortLabel: fallbackLabel,
+    streetLabel: fallbackLabel,
+    lat: targetLat,
+    lon: targetLon,
     source: 'osm-za',
   };
 }
@@ -346,12 +462,21 @@ export async function computeRoute(params: {
           const distanceMeters = Number(summary.distance ?? segment.distance ?? 0);
           const durationSeconds = Number(summary.duration ?? segment.duration ?? 0);
           const steps: RouteStep[] = Array.isArray(segment.steps)
-            ? segment.steps.map((s: any) => ({
-                instruction: String(s.instruction || 'Continue'),
-                distanceMeters: Number(s.distance || 0),
-                durationSeconds: Number(s.duration || 0),
-                name: s.name ? String(s.name) : undefined,
-              }))
+            ? segment.steps.map((s: any) => {
+                const wpIdx = Array.isArray(s.way_points) ? Number(s.way_points[0]) : -1;
+                const wpCoord =
+                  Number.isInteger(wpIdx) && wpIdx >= 0 && wpIdx < coordinates.length
+                    ? coordinates[wpIdx]
+                    : undefined;
+                return {
+                  instruction: String(s.instruction || 'Continue'),
+                  distanceMeters: Number(s.distance || 0),
+                  durationSeconds: Number(s.duration || 0),
+                  name: s.name ? String(s.name) : undefined,
+                  lat: wpCoord ? wpCoord[0] : undefined,
+                  lon: wpCoord ? wpCoord[1] : undefined,
+                };
+              })
             : [];
 
           return {
@@ -404,11 +529,19 @@ export async function computeRoute(params: {
         : type === 'arrive'
           ? 'Arrive at destination'
           : `${type.charAt(0).toUpperCase() + type.slice(1)}${mod}${road}`;
+    const loc =
+      Array.isArray(s?.maneuver?.location) && s.maneuver.location.length >= 2
+        ? s.maneuver.location
+        : null;
+    const stepLon = loc ? Number(loc[0]) : undefined;
+    const stepLat = loc ? Number(loc[1]) : undefined;
     return {
       instruction,
       distanceMeters: Number(s.distance || 0),
       durationSeconds: Number(s.duration || 0),
       name: s.name ? String(s.name) : undefined,
+      lat: Number.isFinite(stepLat) ? stepLat : undefined,
+      lon: Number.isFinite(stepLon) ? stepLon : undefined,
     };
   });
 
@@ -433,17 +566,19 @@ export interface NetworkLocationResult {
 }
 
 function isPrivateOrLoopbackIp(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/, '').trim();
-  if (!clean) return true;
-  if (clean === '127.0.0.1' || clean === '::1' || clean === 'localhost') return true;
-  if (clean.startsWith('10.') || clean.startsWith('192.168.')) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
-  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  const clean = ip.replace(/^::ffff:/i, '').trim();
+  if (!clean || !isIP(clean)) return true;
+  const lower = clean.toLowerCase();
+  if (lower === '127.0.0.1' || lower === '::1' || lower === '0.0.0.0' || lower === '::') return true;
+  if (lower.startsWith('10.') || lower.startsWith('192.168.') || lower.startsWith('169.254.') || lower.startsWith('127.') || lower.startsWith('0.')) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(lower)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(lower)) return true;
+  if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) return true;
   return false;
 }
 
 export async function resolveNetworkLocation(clientIp?: string): Promise<NetworkLocationResult> {
-  const cleanIp = clientIp ? clientIp.replace(/^::ffff:/, '').trim() : '';
+  const cleanIp = clientIp ? clientIp.replace(/^::ffff:/i, '').trim() : '';
   const queryIp = cleanIp && !isPrivateOrLoopbackIp(cleanIp) ? cleanIp : '';
 
   // 1. Primary: ipwho.is (HTTPS, no API key required)

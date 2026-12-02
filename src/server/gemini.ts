@@ -75,10 +75,10 @@ export function getSouthAfricanPlateFallback(hintProvince?: string): {
     case 'KZN':
     case 'ZN':
       return {
-        rawOcrText: 'NUR 18083',
+        rawOcrText: 'BB 12 CD ZN',
         provinceCode: 'KZN',
-        uniqueRegistrationNumber: '18083',
-        fullPlate: 'NUR 18083',
+        uniqueRegistrationNumber: 'BB 12 CD',
+        fullPlate: 'BB 12 CD ZN',
         observedCondition: 'Vehicle condition observed on road',
         confidence: 0.94,
       };

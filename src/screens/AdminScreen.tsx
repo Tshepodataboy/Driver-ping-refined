@@ -76,8 +76,25 @@ export function AdminScreen() {
     const res = await reviewVerification(id, decision, reviewNotes);
     if (res.success) {
       setActionNotice(`Verification submission ${decision}!`);
+      if (isDemoAccount) {
+        const now = new Date().toISOString();
+        setVerifications((prev) =>
+          prev.map((v) =>
+            v.id === id
+              ? {
+                  ...v,
+                  status: decision,
+                  adminNotes: reviewNotes.trim() || null,
+                  reviewedAt: now,
+                  reviewedById: user?.id || null,
+                }
+              : v
+          )
+        );
+      } else {
+        loadData();
+      }
       setReviewNotes('');
-      loadData();
       setTimeout(() => setActionNotice(null), 3000);
     }
   };
@@ -86,8 +103,12 @@ export function AdminScreen() {
     const res = await takeDisputeAction(id, decision, reviewNotes);
     if (res.success) {
       setActionNotice('Dispute action recorded');
+      if (isDemoAccount) {
+        setDisputes((prev) => prev.filter((item) => item.id !== id));
+      } else {
+        loadData();
+      }
       setReviewNotes('');
-      loadData();
       setTimeout(() => setActionNotice(null), 3000);
     }
   };
@@ -95,14 +116,14 @@ export function AdminScreen() {
   // If current user is not admin, provide 1-click "Switch to Admin Demo User"
   if (user?.role !== 'admin') {
     return (
-      <div className="pb-28 pt-3 px-3 max-w-[420px] mx-auto text-gray-900">
-        <div className="glass-card text-gray-950 rounded-[34px] p-6 crimson-card-shadow text-center relative overflow-hidden">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#0D1829] text-white rounded-full text-[9px] font-black uppercase tracking-widest mx-auto mb-4 shadow-sm">
-            <span>ADMIN COMPLIANCE · RESTRICTED</span>
-          </div>
+      <div className="pb-28 pt-3 px-3 max-w-[440px] mx-auto text-gray-900">
+        <div className="glass-card text-gray-950 rounded-2xl p-5 shadow-lg text-center relative overflow-hidden">
+          <p className="text-[10px] font-black uppercase tracking-widest text-purple-700 mb-3">
+            Admin Compliance · Restricted
+          </p>
 
-          <div className="w-16 h-16 rounded-3xl bg-purple-50 text-purple-700 flex items-center justify-center mx-auto mb-4">
-            <ShieldAlert className="w-8 h-8 stroke-[2.2]" />
+          <div className="w-14 h-14 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center mx-auto mb-3.5">
+            <ShieldAlert className="w-7 h-7 stroke-[2.2]" />
           </div>
 
           <h1 className="text-2xl font-black font-display text-gray-950">
@@ -112,7 +133,7 @@ export function AdminScreen() {
             This area is restricted to compliance personnel to review vehicle ownership registration documents, manage disputes, and audit security records.
           </p>
 
-          <div className="mt-6 p-4 bg-gray-50 rounded-2xl border border-gray-100 text-left text-xs text-gray-600 space-y-2">
+          <div className="mt-5 p-4 bg-gray-50 rounded-xl border border-gray-200 text-left text-xs text-gray-600 space-y-2">
             <div className="flex items-center gap-2 text-gray-900 font-semibold">
               <Shield className="w-4 h-4 text-purple-700" />
               <span>Admin Role Required:</span>
@@ -125,11 +146,11 @@ export function AdminScreen() {
             </p>
           </div>
 
-          <div className="mt-6 space-y-2">
+          <div className="mt-5 space-y-2">
             {isDemoAccount && (
               <button
                 onClick={() => switchAccount('usr_admin_003')}
-                className="w-full py-3.5 px-4 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-2xl shadow-lg shadow-purple-900/20 flex items-center justify-center gap-2 transition-transform active:scale-95 cursor-pointer"
+                className="w-full py-3.5 px-4 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-full shadow-lg shadow-purple-900/20 flex items-center justify-center gap-2 transition-transform active:scale-95 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Switch to Compliance Admin (Instant Access)</span>
@@ -137,7 +158,7 @@ export function AdminScreen() {
             )}
             <button
               onClick={() => setActiveTab('profile')}
-              className="w-full py-2.5 text-xs text-gray-500 hover:text-gray-900 font-semibold cursor-pointer"
+              className="w-full py-2.5 text-xs text-gray-500 hover:text-gray-900 font-semibold cursor-pointer rounded-full"
             >
               Back to Profile
             </button>
@@ -148,19 +169,19 @@ export function AdminScreen() {
   }
 
   return (
-    <div className="pb-28 pt-3 px-3 max-w-[420px] mx-auto text-gray-900">
-      <div className="glass-card text-gray-950 rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden">
-        {/* Top Dark Capsule Pill */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#0D1829] text-white rounded-full text-[9px] font-black uppercase tracking-widest mb-4 shadow-sm">
-          <span>COMPLIANCE CONSOLE · ADMIN MODE</span>
-        </div>
+    <div className="pb-28 pt-3 px-3 max-w-[440px] mx-auto text-gray-900">
+      <div className="glass-card text-gray-950 rounded-2xl p-5 shadow-lg relative overflow-hidden">
+        {/* Top Unboxed Kicker */}
+        <p className="text-[10px] font-black uppercase tracking-widest text-purple-700 mb-2">
+          Compliance Console · Admin Mode
+        </p>
 
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div>
             <button
               onClick={() => setActiveTab('profile')}
-              className="text-xs font-semibold text-gray-500 hover:text-gray-900 flex items-center gap-1 mb-1"
+              className="text-xs font-semibold text-gray-500 hover:text-gray-900 flex items-center gap-1 mb-1 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Profile</span>
@@ -169,7 +190,7 @@ export function AdminScreen() {
               Admin Compliance
             </h1>
           </div>
-          <span className="text-[10px] bg-purple-100 text-purple-800 font-bold px-2 py-1 rounded-full uppercase">
+          <span className="text-[10px] bg-purple-100 text-purple-800 font-bold px-2.5 py-1 rounded-full uppercase">
             Admin
           </span>
         </div>
@@ -182,10 +203,10 @@ export function AdminScreen() {
         )}
 
         {/* Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 rounded-2xl mb-4">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 rounded-xl mb-4">
           <button
             onClick={() => setLocalActiveTab('verifications')}
-            className={`py-2 text-[11px] font-bold rounded-xl transition-all ${
+            className={`py-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
               activeTab === 'verifications'
                 ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
@@ -195,7 +216,7 @@ export function AdminScreen() {
           </button>
           <button
             onClick={() => setLocalActiveTab('disputes')}
-            className={`py-2 text-[11px] font-bold rounded-xl transition-all ${
+            className={`py-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
               activeTab === 'disputes'
                 ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
@@ -205,7 +226,7 @@ export function AdminScreen() {
           </button>
           <button
             onClick={() => setLocalActiveTab('audit')}
-            className={`py-2 text-[11px] font-bold rounded-xl transition-all ${
+            className={`py-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
               activeTab === 'audit'
                 ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
@@ -221,14 +242,14 @@ export function AdminScreen() {
             {isLoading ? (
               <p className="text-center text-xs text-gray-400 py-6">Loading submissions...</p>
             ) : verifications.length === 0 ? (
-              <div className="bg-gray-50 rounded-2xl p-6 text-center border border-gray-100 text-xs text-gray-500">
+              <div className="bg-gray-50 rounded-xl p-6 text-center border border-gray-200 text-xs text-gray-500">
                 No ownership documents currently in queue.
               </div>
             ) : (
               verifications.map((verif) => (
                 <div
                   key={verif.id}
-                  className="bg-gray-50/70 rounded-2xl p-4 border border-gray-100 shadow-xs space-y-3"
+                  className="bg-gray-50/70 rounded-xl p-4 border border-gray-200 space-y-3"
                 >
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
@@ -287,13 +308,13 @@ export function AdminScreen() {
                       <div className="flex gap-2">
                         <button
                           onClick={() => handleReview(verif.id, 'rejected')}
-                          className="flex-1 py-2 bg-red-50 text-red-700 font-bold text-xs rounded-xl hover:bg-red-100 transition-colors"
+                          className="flex-1 py-2.5 bg-red-50 text-red-700 font-bold text-xs rounded-full hover:bg-red-100 transition-colors cursor-pointer"
                         >
                           Reject Logbook
                         </button>
                         <button
                           onClick={() => handleReview(verif.id, 'approved')}
-                          className="flex-1 py-2 bg-emerald-600 text-white font-bold text-xs rounded-xl hover:bg-emerald-700 transition-colors"
+                          className="flex-1 py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-full hover:bg-emerald-700 transition-colors cursor-pointer"
                         >
                           Approve Owner
                         </button>
@@ -312,14 +333,14 @@ export function AdminScreen() {
             {isLoading ? (
               <p className="text-center text-xs text-gray-400 py-6">Loading disputes...</p>
             ) : disputes.length === 0 ? (
-              <div className="bg-gray-50 rounded-2xl p-6 text-center border border-gray-100 text-xs text-gray-500">
+              <div className="bg-gray-50 rounded-xl p-6 text-center border border-gray-200 text-xs text-gray-500">
                 No pending disputes or abuse reports.
               </div>
             ) : (
               disputes.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-gray-50/70 rounded-2xl p-4 border border-gray-100 shadow-xs space-y-3"
+                  className="bg-gray-50/70 rounded-xl p-4 border border-gray-200 space-y-3"
                 >
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
@@ -355,13 +376,13 @@ export function AdminScreen() {
                   <div className="flex gap-2 pt-2 border-t border-gray-200/60">
                     <button
                       onClick={() => handleDisputeAction(item.id, 'dismiss_flag')}
-                      className="flex-1 py-2 bg-white border border-gray-200 text-gray-700 text-xs font-semibold rounded-xl hover:bg-gray-100"
+                      className="flex-1 py-2.5 bg-white border border-gray-200 text-gray-700 text-xs font-semibold rounded-full hover:bg-gray-100 cursor-pointer"
                     >
                       Dismiss Flag
                     </button>
                     <button
                       onClick={() => handleDisputeAction(item.id, 'delete_report')}
-                      className="flex-1 py-2 bg-red-600 text-white text-xs font-semibold rounded-xl hover:bg-red-700"
+                      className="flex-1 py-2.5 bg-red-600 text-white text-xs font-semibold rounded-full hover:bg-red-700 cursor-pointer"
                     >
                       Uphold & Remove
                     </button>

@@ -9,14 +9,18 @@ import {
   User,
   Phone,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   MapPin,
   Car,
   X,
 } from 'lucide-react';
 import { ProvincialPlate } from '../components/ProvincialPlate.js';
 import { DriverPingLoader } from '../components/DriverPingLoader.js';
+
+const DRIVER_PING_LOGO_URL =
+  'https://res.cloudinary.com/dwd83begj/image/upload/v1792686945/logo_icon-removebg-preview_e6k6ne.png';
+
+const LOGIN_BG_IMAGE_URL =
+  'https://res.cloudinary.com/dwd83begj/image/upload/v1795975107/Gemini_copyGenerated_Image_jizpmhjizpmhjizp_vbme8v.jpg';
 
 const PROVINCES = [
   { code: 'GP', name: 'Gauteng', plateSuffix: 'GP' },
@@ -39,9 +43,16 @@ export function LoginPage() {
     isLoading,
   } = useApp();
 
-  // Mode: Sign In or Sign Up
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [bgFailed, setBgFailed] = useState(false);
+
+  // Modal / Sheet states
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [showDemoSwitcher, setShowDemoSwitcher] = useState(false);
+  const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
+
+  // Mode: Sign In or Sign Up inside Email Modal
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
-  // In Sign Up, step 1 = email, step 2 = name, surname, call number
   const [signupStep, setSignupStep] = useState<1 | 2>(1);
 
   // Sign In / Registration Form State
@@ -55,8 +66,8 @@ export function LoginPage() {
   const [selectedProvince, setSelectedProvince] = useState('GP');
   const [initialPlate, setInitialPlate] = useState('');
 
-  const [showMorePersonas, setShowMorePersonas] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingDemo, setSubmittingDemo] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -66,12 +77,16 @@ export function LoginPage() {
     title: string;
     message: string;
     isUnregistered?: boolean;
-    rawError?: string;
   }>({ title: '', message: '' });
 
   const handleDemoSubmit = async (demoUserId: string = 'usr_alex_001') => {
     setErrorMsg(null);
-    await loginAsDemo(demoUserId);
+    setSubmittingDemo(true);
+    try {
+      await loginAsDemo(demoUserId);
+    } finally {
+      setSubmittingDemo(false);
+    }
   };
 
   // Sign In Submit handler
@@ -113,6 +128,8 @@ export function LoginPage() {
         setSuccessMsg('Account created successfully! Please complete your driver profile details.');
         setAuthMode('signup');
         setSignupStep(2);
+      } else {
+        setShowEmailModal(false);
       }
     } else {
       const rawError = res.error || 'Failed to sign in. Please verify your email and password.';
@@ -162,7 +179,7 @@ export function LoginPage() {
 
     if (res.success) {
       setSuccessMsg('Account created successfully! Welcome to Driver Ping.');
-      // When registered, AppContext immediately logs user in and transitions to dashboard
+      setShowEmailModal(false);
     } else {
       setErrorMsg(res.error || 'Registration failed. Please try again.');
     }
@@ -207,530 +224,703 @@ export function LoginPage() {
     setSubmitting(false);
 
     if (updateRes.success) {
-      // User is now completely set up and authenticated in context!
+      setShowEmailModal(false);
     } else {
       setErrorMsg(updateRes.error || 'Could not save profile details. Please try again.');
     }
   };
 
-
   return (
-    <div className="min-h-screen text-white flex flex-col justify-between p-4 selection:bg-white/20 selection:text-white font-sans relative">
-      <div className="w-full max-w-[420px] mx-auto py-6 space-y-5 relative z-10">
-        {/* Top Branding Header */}
-        <div className="text-center space-y-2 pt-2">
-          {/* SA Country Pill */}
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-black/40 rounded-full text-[10px] font-bold uppercase tracking-widest text-amber-300 border border-white/10 shadow-lg">
-            <span>🇿🇦 SOUTH AFRICA ROAD SAFETY</span>
-          </div>
+    <div className="min-h-screen w-full bg-black text-white flex flex-col justify-between relative selection:bg-white/20 selection:text-white font-sans overflow-hidden">
+      <div className="w-full max-w-[420px] min-h-screen mx-auto relative flex flex-col justify-between overflow-hidden bg-black">
+        {/* Login Page Background Image + Contrast Scrim */}
+        {!bgFailed && (
+          <img
+            src={LOGIN_BG_IMAGE_URL}
+            alt="Driver Ping LPR road scan background"
+            referrerPolicy="no-referrer"
+            onError={() => setBgFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+          />
+        )}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.14) 28%, rgba(0,0,0,0.22) 52%, rgba(0,0,0,0.82) 74%, rgba(0,0,0,0.97) 100%)',
+          }}
+        />
 
-          {/* Logo with Animated Ping Ring */}
-          <div className="relative w-16 h-16 mx-auto my-3 flex items-center justify-center">
-            <div className="absolute inset-0 bg-white/20 rounded-2xl animate-ping opacity-30"></div>
-            <div className="relative w-16 h-16 rounded-2xl bg-white flex items-center justify-center shadow-2xl border-2 border-white/30 p-2">
-              <img
-                src="https://res.cloudinary.com/dwd83begj/image/upload/v1792686945/logo_icon-removebg-preview_e6k6ne.png"
-                alt="Driver Ping Logo"
-                className="w-full h-full object-contain"
-              />
-            </div>
-          </div>
-
-          <h1 className="text-3xl font-black font-display tracking-tight text-white uppercase">
-            Driver Ping
-          </h1>
-          <p className="text-sm text-white/80 font-medium max-w-xs mx-auto leading-snug">
-            Look out for each other on the road. Anonymous vehicle condition and safety alerts.
-          </p>
-        </div>
-
-        {/* Main Floating Auth Card */}
-        <div className="bg-white text-gray-900 rounded-[34px] p-6 crimson-card-shadow relative overflow-hidden space-y-5 border border-white/20">
-          {/* Navigation Tabs: Sign In vs Sign Up */}
-          {signupStep === 1 && (
-            <div className="flex bg-gray-100 p-1 rounded-2xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('signin');
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                }}
-                className={`flex-1 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer ${
-                  authMode === 'signin'
-                    ? 'bg-white text-[#941329] shadow-sm'
-                    : 'text-gray-500 hover:text-gray-900'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('signup');
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                }}
-                className={`flex-1 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer ${
-                  authMode === 'signup'
-                    ? 'bg-white text-[#941329] shadow-sm'
-                    : 'text-gray-500 hover:text-gray-900'
-                }`}
-              >
-                Sign Up
-              </button>
-            </div>
-          )}
-
-          {/* Feedback messages */}
-          {errorMsg && (
-            <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-200 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {successMsg && (
-            <div className="p-3 bg-emerald-50 text-emerald-800 rounded-xl text-xs flex items-center gap-2 border border-emerald-200 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
-          {/* ============================================================ */}
-          {/* 1. SIGN IN MODE */}
-          {/* ============================================================ */}
-          {authMode === 'signin' && (
-            <div className="space-y-4">
-              <div>
-                <h2 className="text-xl font-black font-display text-gray-950">
-                  Sign In to Driver Ping
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Sign in using your registered Email address and password.
-                </p>
-              </div>
-
-              {/* Direct Sign In Form */}
-              <form onSubmit={handleSignInSubmit} className="space-y-3.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Password</label>
-                  <input type="password" required minLength={8} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]" />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting || isLoading}
-                  className="w-full py-3.5 px-4 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl shadow-lg shadow-red-950/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+        {/* Foreground Content */}
+        <div className="relative z-10 flex-1 px-6 pt-5 pb-8 flex flex-col justify-between">
+          {/* Top Center User + Sparkle Emblem */}
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setShowDemoSwitcher(true)}
+              aria-label="Choose demo account"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-full cursor-pointer group"
+            >
+              <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shadow-md transition-transform group-hover:scale-105 group-active:scale-95">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-4 h-4 text-black"
+                  fill="currentColor"
+                  aria-hidden="true"
                 >
-                  {submitting ? (
-                    <div className="flex items-center justify-center py-0.5">
-                      <DriverPingLoader height="18px" />
-                    </div>
-                  ) : (
-                    <>
-                      <span>Sign In</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
+                  {/* Tiny 4-point sparkle above head */}
+                  <path d="M12 2.2l.55 1.45L14 4.2l-1.45.55L12 6.2l-.55-1.45L10 4.2l1.45-.55L12 2.2z" />
+                  {/* Person head & shoulders */}
+                  <circle cx="12" cy="10.2" r="2.7" />
+                  <path d="M6.4 19.8c.5-3.1 2.7-4.8 5.6-4.8s5.1 1.7 5.6 4.8H6.4z" />
+                </svg>
+              </span>
+            </button>
+          </div>
+
+          {/* Upper-Center Logo (leaves the LPR taxi scan clearly visible below) */}
+          <div className="flex-1 flex flex-col items-center justify-start pt-6">
+            <div className="w-20 h-20 rounded-[22px] bg-white/95 backdrop-blur-sm p-3 flex items-center justify-center shadow-[0_16px_40px_rgba(0,0,0,0.45)] border border-white/60">
+              {!logoFailed ? (
+                <img
+                  src={DRIVER_PING_LOGO_URL}
+                  alt="Driver Ping Logo"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoFailed(true)}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <svg
+                  viewBox="0 0 64 64"
+                  className="w-full h-full"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M14 52L27 14h10l13 38h-9l-3-9H26l-3 9h-9zm15-16h6l-3-10-3 10z"
+                    fill="#111827"
+                  />
+                  <path
+                    d="M12 18c2-4 6-6 10-6M8 13c3-6 9-9 15-9"
+                    stroke="#941329"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
             </div>
-          )}
+          </div>
 
-          {/* ============================================================ */}
-          {/* 2. SIGN UP MODE - EMAIL REGISTRATION */}
-          {/* ============================================================ */}
-          {authMode === 'signup' && (
-            <div className="space-y-4">
-              <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-100 text-[#941329] rounded-full text-[9px] font-black uppercase tracking-wider mb-1.5">
-                  New Account Registration
-                </div>
-                <h2 className="text-xl font-black font-display text-gray-950">
-                  Create Driver Account
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Sign up with your details to receive vehicle alerts. Your account will be created and logged in immediately.
-                </p>
+          {/* Bottom Welcome & Actions */}
+          <div className="w-full flex flex-col items-center">
+            <h1 className="text-[34px] font-bold tracking-[-0.02em] text-white text-center leading-tight font-display drop-shadow-sm">
+              Welcome
+            </h1>
+            <p className="text-[15px] text-white/75 text-center mt-1.5 mb-7 font-normal">
+              Your journey starts from here
+            </p>
+
+            <div className="w-full space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                  setAuthMode('signin');
+                  setSignupStep(1);
+                  setShowEmailModal(true);
+                }}
+                className="w-full h-[54px] rounded-full bg-white hover:bg-white/95 text-black font-semibold text-[15px] flex items-center justify-center transition-all active:scale-[0.985] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 shadow-lg"
+              >
+                Continue with Email
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoading || submittingDemo}
+                onClick={() => handleDemoSubmit('usr_alex_001')}
+                className="w-full h-[54px] rounded-full bg-[#242426]/95 hover:bg-[#2d2d30] border border-white/10 text-white font-semibold text-[15px] flex items-center justify-center gap-2.5 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+              >
+                {submittingDemo ? (
+                  <DriverPingLoader height="18px" />
+                ) : (
+                  <>
+                    <Car className="w-[18px] h-[18px] text-white shrink-0" />
+                    <span>Continue with Demo</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <p className="mt-6 text-center text-[11px] leading-[1.45] text-white/55 px-4">
+              By pressing on &ldquo;Continue with...&rdquo; you agree
+              <br />
+              to our{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModal('terms')}
+                className="underline underline-offset-2 text-white/75 hover:text-white transition-colors cursor-pointer"
+              >
+                Terms of Service
+              </button>{' '}
+              and{' '}
+              <button
+                type="button"
+                onClick={() => setLegalModal('privacy')}
+                className="underline underline-offset-2 text-white/75 hover:text-white transition-colors cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ============================================================ */}
+      {/* EMAIL SIGN IN / SIGN UP MODAL SHEET */}
+      {/* ============================================================ */}
+      {showEmailModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setShowEmailModal(false)}
+        >
+          <div
+            className="w-full max-w-[420px] bg-[#161618] border border-white/12 text-white rounded-t-[30px] sm:rounded-[30px] p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setShowEmailModal(false)}
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center text-white/50 hover:text-white rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Close email sign in"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {signupStep === 1 && (
+              <div className="flex bg-[#242426] p-1 rounded-full pr-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signin');
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className={`flex-1 py-2.5 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                    authMode === 'signin'
+                      ? 'bg-white text-black shadow-sm'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className={`flex-1 py-2.5 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                    authMode === 'signup'
+                      ? 'bg-white text-black shadow-sm'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  Sign Up
+                </button>
               </div>
+            )}
 
-              {/* Registration Form */}
-              <form onSubmit={handleSignUpEmailSubmit} className="space-y-3.5">
-                {/* Full Name in two columns */}
-                <div className="grid grid-cols-2 gap-2.5">
+            {errorMsg && (
+              <div className="p-3 bg-red-500/15 text-red-200 rounded-2xl text-xs flex items-center gap-2 border border-red-500/30">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {successMsg && (
+              <div className="p-3 bg-emerald-500/15 text-emerald-200 rounded-2xl text-xs flex items-center gap-2 border border-emerald-500/30">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {/* SIGN IN */}
+            {authMode === 'signin' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-xl font-bold font-display text-white">
+                    Sign In
+                  </h2>
+                  <p className="text-xs text-white/55 mt-0.5">
+                    Enter your registered email address and password.
+                  </p>
+                </div>
+
+                <form onSubmit={handleSignInSubmit} className="space-y-3.5">
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      First Name
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Email Address
                     </label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                        <User className="w-3.5 h-3.5" />
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-white/40">
+                        <Mail className="w-4 h-4" />
                       </div>
                       <input
-                        type="text"
-                        value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="Alex"
-                        className="w-full pl-9 pr-3 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        className="w-full pl-10 pr-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30 focus:border-white/40"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      Surname
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Password
                     </label>
                     <input
-                      type="text"
-                      value={surname}
-                      onChange={(e) => setSurname(e.target.value)}
-                      placeholder="Morgan"
-                      className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Email Address *
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="email"
+                      type="password"
                       required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="driver@example.com"
-                      className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
+                      minLength={8}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="w-full px-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30 focus:border-white/40"
                     />
                   </div>
-                  <p className="text-[10px] text-gray-400 mt-1">
-                    Your details are securely stored and kept private.
+
+                  <button
+                    type="submit"
+                    disabled={submitting || isLoading}
+                    className="w-full h-[50px] rounded-full bg-white hover:bg-white/95 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <DriverPingLoader height="18px" />
+                    ) : (
+                      <>
+                        <span>Sign In</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* SIGN UP STEP 1 */}
+            {authMode === 'signup' && signupStep === 1 && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-xl font-bold font-display text-white">
+                    Create Driver Account
+                  </h2>
+                  <p className="text-xs text-white/55 mt-0.5">
+                    Sign up with your details to receive vehicle alerts.
                   </p>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Password *</label>
-                  <input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]" />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting || isLoading}
-                  className="w-full py-3.5 px-4 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl shadow-lg shadow-red-950/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  {submitting ? (
-                    'Creating Account & Signing In...'
-                  ) : (
-                    <>
-                      <span>Create Account & Sign In</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            </div>
-          )}
+                <form onSubmit={handleSignUpEmailSubmit} className="space-y-3.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                        First Name
+                      </label>
+                      <div className="relative">
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-white/40">
+                          <User className="w-3.5 h-3.5" />
+                        </div>
+                        <input
+                          type="text"
+                          value={firstName}
+                          onChange={(e) => setFirstName(e.target.value)}
+                          placeholder="Alex"
+                          className="w-full pl-9 pr-3 py-2.5 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
+                        />
+                      </div>
+                    </div>
 
-          {/* ============================================================ */}
-          {/* 3. SIGN UP MODE - STEP 2 (Name, Surname, Call Number Onboarding) */}
-          {/* ============================================================ */}
-          {authMode === 'signup' && signupStep === 2 && (
-            <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[9px] font-black uppercase tracking-wider mb-1.5">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  Step 2 of 2 · Complete Driver Profile
-                </div>
-                <h2 className="text-xl font-black font-display text-gray-950">
-                  Driver Information
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Please enter your name, surname, and call number to complete registration.
-                </p>
-              </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                        Surname
+                      </label>
+                      <input
+                        type="text"
+                        value={surname}
+                        onChange={(e) => setSurname(e.target.value)}
+                        placeholder="Morgan"
+                        className="w-full px-3 py-2.5 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
+                      />
+                    </div>
+                  </div>
 
-              <form onSubmit={handleProfileOnboardingSubmit} className="space-y-3.5">
-                {/* First Name & Surname in two columns */}
-                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      First Name *
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Email Address
                     </label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                        <User className="w-3.5 h-3.5" />
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-white/40">
+                        <Mail className="w-4 h-4" />
                       </div>
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="driver@example.com"
+                        className="w-full pl-10 pr-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="w-full px-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || isLoading}
+                    className="w-full h-[50px] rounded-full bg-white hover:bg-white/95 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      'Creating Account...'
+                    ) : (
+                      <>
+                        <span>Create Account</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* SIGN UP STEP 2 */}
+            {authMode === 'signup' && signupStep === 2 && (
+              <div className="space-y-4">
+                <div>
+                  <p className="text-[11px] text-emerald-400 font-semibold">
+                    Step 2 of 2 · Complete Driver Profile
+                  </p>
+                  <h2 className="text-xl font-bold font-display text-white mt-0.5">
+                    Driver Information
+                  </h2>
+                  <p className="text-xs text-white/55 mt-0.5">
+                    Enter your name, surname, and call number to complete registration.
+                  </p>
+                </div>
+
+                <form onSubmit={handleProfileOnboardingSubmit} className="space-y-3.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                        First Name
+                      </label>
                       <input
                         type="text"
                         required
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
                         placeholder="Alex"
-                        className="w-full pl-9 pr-3 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
+                        className="w-full px-3 py-2.5 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                        Surname
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={surname}
+                        onChange={(e) => setSurname(e.target.value)}
+                        placeholder="Morgan"
+                        className="w-full px-3 py-2.5 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      Surname *
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Call / Mobile Number
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={surname}
-                      onChange={(e) => setSurname(e.target.value)}
-                      placeholder="Morgan"
-                      className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    />
-                  </div>
-                </div>
-
-                {/* Call Number / Phone */}
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Call / Mobile Number *
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <Phone className="w-4 h-4 text-emerald-600" />
-                    </div>
-                    <input
-                      type="tel"
-                      required
-                      value={callNumber}
-                      onChange={(e) => setCallNumber(e.target.value)}
-                      placeholder="082 123 4567 or +27 82 123 4567"
-                      className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    />
-                  </div>
-                  <p className="text-[10px] text-gray-400 mt-1">
-                    Used for road emergency alerts and SMS notifications.
-                  </p>
-                </div>
-
-                {/* Province Selection */}
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Province
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <MapPin className="w-4 h-4" />
-                    </div>
-                    <select
-                      value={selectedProvince}
-                      onChange={(e) => setSelectedProvince(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    >
-                      {PROVINCES.map((p) => (
-                        <option key={p.code} value={p.code}>
-                          {p.name} ({p.plateSuffix})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Optional Default Plate */}
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Default Vehicle Plate (Optional)
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <Car className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="text"
-                      value={initialPlate}
-                      onChange={(e) => setInitialPlate(e.target.value)}
-                      placeholder="e.g. CA 882 GP"
-                      className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-semibold text-gray-900 placeholder:text-gray-400 uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#941329]/30 focus:border-[#941329]"
-                    />
-                  </div>
-                  {initialPlate.trim() && (
-                    <div className="mt-2 w-36 mx-auto drop-shadow-xs">
-                      <ProvincialPlate
-                        provinceCode={selectedProvince}
-                        plateText={initialPlate.trim().toUpperCase()}
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-white/40">
+                        <Phone className="w-4 h-4 text-emerald-400" />
+                      </div>
+                      <input
+                        type="tel"
+                        required
+                        value={callNumber}
+                        onChange={(e) => setCallNumber(e.target.value)}
+                        placeholder="082 123 4567 or +27 82 123 4567"
+                        className="w-full pl-10 pr-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 focus:outline-none focus:ring-2 focus:ring-white/30"
                       />
                     </div>
-                  )}
-                </div>
+                  </div>
 
-                <div className="p-3 bg-gray-50 rounded-2xl flex items-start gap-2 text-xs text-gray-600">
-                  <ShieldCheck className="w-4 h-4 text-[#941329] shrink-0 mt-0.5" />
-                  <p className="text-[11px] leading-tight">
-                    <strong>Strict Privacy:</strong> Your name and call number remain protected and are never shared in public alert feeds.
-                  </p>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting || isLoading}
-                  className="w-full py-3.5 px-4 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl shadow-lg shadow-red-950/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  {submitting ? (
-                    'Saving Profile...'
-                  ) : (
-                    <>
-                      <span>Complete Profile & Enter Driver Ping</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* ============================================================ */}
-          {/* DEMO ACCESS SECTION */}
-          {/* ============================================================ */}
-          {signupStep === 1 && (
-            <div>
-              <div className="relative my-4">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-gray-200"></div>
-                </div>
-                <div className="relative flex justify-center text-[10px] font-extrabold uppercase tracking-widest">
-                  <span className="bg-white px-3 text-gray-400">INSTANT DEMO ACCESS</span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => handleDemoSubmit('usr_alex_001')}
-                  className="w-full py-3 px-4 bg-gradient-to-r from-[#B81D39] via-[#941329] to-[#6B0C1D] hover:from-[#a11831] hover:to-[#5a0917] text-white font-extrabold text-xs rounded-2xl shadow-md flex items-center justify-between transition-all transform active:scale-[0.98] group cursor-pointer border border-red-400/30"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center font-black text-xs">
-                      ⚡
-                    </div>
-                    <div className="text-left">
-                      <div className="font-extrabold leading-none">
-                        Login as Demo Driver
+                  <div>
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Province
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-white/40">
+                        <MapPin className="w-4 h-4" />
                       </div>
-                      <div className="text-[10px] text-amber-200 font-medium mt-0.5">
-                        Instant Access · Alex Morgan
-                      </div>
+                      <select
+                        value={selectedProvince}
+                        onChange={(e) => setSelectedProvince(e.target.value)}
+                        className="w-full pl-10 pr-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-white/30"
+                      >
+                        {PROVINCES.map((p) => (
+                          <option key={p.code} value={p.code} className="bg-[#161618] text-white">
+                            {p.name} ({p.plateSuffix})
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-1 transition-transform" />
-                </button>
 
-                {/* Expandable options for other demo personas */}
-                <div className="text-center pt-1">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-white/65 mb-1.5">
+                      Default Vehicle Plate (Optional)
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-white/40">
+                        <Car className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        value={initialPlate}
+                        onChange={(e) => setInitialPlate(e.target.value)}
+                        placeholder="e.g. CA 882 GP"
+                        className="w-full pl-10 pr-4 py-3 bg-[#242426] border border-white/10 rounded-2xl text-sm text-white placeholder:text-white/35 uppercase focus:outline-none focus:ring-2 focus:ring-white/30"
+                      />
+                    </div>
+                    {initialPlate.trim() && (
+                      <div className="mt-2 w-36 mx-auto">
+                        <ProvincialPlate
+                          provinceCode={selectedProvince}
+                          plateText={initialPlate.trim().toUpperCase()}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3 bg-white/5 rounded-2xl flex items-start gap-2 text-xs text-white/70">
+                    <ShieldCheck className="w-4 h-4 text-white shrink-0 mt-0.5" />
+                    <p className="text-[11px] leading-tight">
+                      Your name and call number remain protected and are never shared in public alert feeds.
+                    </p>
+                  </div>
+
                   <button
-                    type="button"
-                    onClick={() => setShowMorePersonas(!showMorePersonas)}
-                    className="text-[11px] font-bold text-gray-500 hover:text-[#941329] inline-flex items-center gap-1 cursor-pointer"
+                    type="submit"
+                    disabled={submitting || isLoading}
+                    className="w-full h-[50px] rounded-full bg-white hover:bg-white/95 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50"
                   >
-                    <span>{showMorePersonas ? 'Hide other demo accounts' : 'Select other demo accounts (Owner / Admin)'}</span>
-                    {showMorePersonas ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    {submitting ? 'Saving Profile...' : (
+                      <>
+                        <span>Complete Profile</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
-                </div>
-
-                {showMorePersonas && (
-                  <div className="space-y-1.5 pt-1 animate-in fade-in duration-200">
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => handleDemoSubmit('usr_jordan_002')}
-                      className="w-full py-2.5 px-3 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-xl text-left text-xs font-bold text-gray-800 flex items-center justify-between transition-colors cursor-pointer"
-                    >
-                      <div>
-                        <div className="text-gray-900">Jordan Lee (Driver)</div>
-                        <div className="text-[10px] text-gray-500 font-normal">
-                          Registered Driver · Jordan Lee
-                        </div>
-                      </div>
-                      <span className="text-[10px] bg-gray-200 text-gray-700 px-2 py-0.5 rounded font-bold">
-                        Driver
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => handleDemoSubmit('usr_admin_003')}
-                      className="w-full py-2.5 px-3 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl text-left text-xs font-bold text-purple-950 flex items-center justify-between transition-colors cursor-pointer"
-                    >
-                      <div>
-                        <div className="text-purple-950">Sarah Admin</div>
-                        <div className="text-[10px] text-purple-700 font-normal">
-                          Compliance & Disputes · Sarah Admin
-                        </div>
-                      </div>
-                      <span className="text-[10px] bg-purple-200 text-purple-800 px-2 py-0.5 rounded font-bold">
-                        Admin
-                      </span>
-                    </button>
-                  </div>
-                )}
+                </form>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Incorrect Credentials / Unregistered Email Pop Up Modal */}
+      {/* ============================================================ */}
+      {/* DEMO PERSONAS QUICK SWITCHER (via Top Icon) */}
+      {/* ============================================================ */}
+      {showDemoSwitcher && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setShowDemoSwitcher(false)}
+        >
+          <div
+            className="w-full max-w-[420px] bg-[#161618] border border-white/12 text-white rounded-t-[30px] sm:rounded-[30px] p-6 shadow-2xl relative space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold font-display text-white">
+                  Demo Accounts
+                </h2>
+                <p className="text-xs text-white/55">
+                  Choose a demonstration persona to explore Driver Ping
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDemoSwitcher(false)}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-white/50 hover:text-white rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close demo accounts"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={isLoading || submittingDemo}
+                onClick={() => {
+                  setShowDemoSwitcher(false);
+                  handleDemoSubmit('usr_alex_001');
+                }}
+                className="w-full p-3.5 bg-[#242426] hover:bg-[#2d2d30] rounded-2xl text-left flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div>
+                  <div className="text-sm font-semibold text-white">Alex Morgan</div>
+                  <div className="text-xs text-white/55">Demo Driver · GP</div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-white/60" />
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoading || submittingDemo}
+                onClick={() => {
+                  setShowDemoSwitcher(false);
+                  handleDemoSubmit('usr_jordan_002');
+                }}
+                className="w-full p-3.5 bg-[#242426] hover:bg-[#2d2d30] rounded-2xl text-left flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div>
+                  <div className="text-sm font-semibold text-white">Jordan Lee</div>
+                  <div className="text-xs text-white/55">Registered Driver · WC</div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-white/60" />
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoading || submittingDemo}
+                onClick={() => {
+                  setShowDemoSwitcher(false);
+                  handleDemoSubmit('usr_admin_003');
+                }}
+                className="w-full p-3.5 bg-[#242426] hover:bg-[#2d2d30] rounded-2xl text-left flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <div>
+                  <div className="text-sm font-semibold text-white">Sarah Admin</div>
+                  <div className="text-xs text-white/55">Compliance &amp; Disputes · Admin</div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-white/60" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* TERMS OF SERVICE / PRIVACY POLICY MODAL */}
+      {/* ============================================================ */}
+      {legalModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setLegalModal(null)}
+        >
+          <div
+            className="w-full max-w-[390px] bg-[#161618] border border-white/12 text-white rounded-[28px] p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold font-display text-white">
+                {legalModal === 'terms' ? 'Terms of Service' : 'Privacy Policy'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setLegalModal(null)}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-white/50 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close legal modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {legalModal === 'terms' ? (
+              <div className="text-xs text-white/70 space-y-3 leading-relaxed">
+                <p>
+                  <strong className="text-white">1. South African Road Safety Compliance:</strong> Driver Ping provides peer-to-peer notification to encourage civil road behavior and vehicle safety under RSA road traffic guidelines.
+                </p>
+                <p>
+                  <strong className="text-white">2. Zero Abuse &amp; Harassment:</strong> Driver Ping strictly forbids targeted harassment, abusive messaging, or false reporting. Repeated abuse results in immediate suspension.
+                </p>
+                <p>
+                  <strong className="text-white">3. Rate Limiting:</strong> Submissions are rate-limited to avoid spam, and vehicle plates are validated against South African provincial formats.
+                </p>
+              </div>
+            ) : (
+              <div className="text-xs text-white/70 space-y-3 leading-relaxed">
+                <p>
+                  <strong className="text-white">Protection of Personal Information Act (POPIA):</strong>
+                </p>
+                <ul className="list-disc pl-4 space-y-2 text-white/70">
+                  <li><strong className="text-white">No Public Plate Directory:</strong> We do not expose a searchable directory of registered owners or plate numbers.</li>
+                  <li><strong className="text-white">Two-Sided Masking:</strong> Reporters never receive the recipient&rsquo;s telephone number or identity, and recipients never receive the reporter&rsquo;s details.</li>
+                  <li><strong className="text-white">Minimal Data Retention:</strong> Incident observations are stored strictly for recipient notification and safety audit trails.</li>
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* INCORRECT CREDENTIALS / UNREGISTERED EMAIL POPUP */}
+      {/* ============================================================ */}
       {showErrorPopup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
-          <div className="glass-modal text-gray-950 rounded-[32px] max-w-sm w-full p-6 shadow-2xl relative border border-red-200/80 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/85 animate-in fade-in duration-150">
+          <div className="bg-[#161618] border border-white/15 text-white rounded-[28px] max-w-sm w-full p-6 shadow-2xl relative space-y-4">
             <button
               type="button"
               onClick={() => setShowErrorPopup(false)}
-              className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100 transition-colors cursor-pointer"
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] flex items-center justify-center text-white/50 hover:text-white rounded-full hover:bg-white/10 transition-colors cursor-pointer"
               aria-label="Close error popup"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-12 h-12 rounded-2xl bg-red-100 border border-red-200 text-[#941329] flex items-center justify-center shrink-0 shadow-xs">
-                <AlertTriangle className="w-6 h-6 stroke-[2.3]" />
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-red-600 bg-red-50 px-2.5 py-0.5 rounded-full border border-red-200/50">
+                <p className="text-[11px] font-semibold text-red-400">
                   {popupData.isUnregistered ? 'Unregistered Email' : 'Login Failed'}
-                </span>
-                <h3 className="font-extrabold text-lg text-gray-950 font-display leading-tight mt-1">
+                </p>
+                <h3 className="font-bold text-lg text-white font-display leading-tight">
                   {popupData.title}
                 </h3>
               </div>
             </div>
 
-            <div className="p-3.5 bg-red-50/80 border border-red-200/80 rounded-2xl text-xs text-red-950 font-medium leading-relaxed my-3">
+            <div className="p-3.5 bg-red-500/10 border border-red-500/20 rounded-2xl text-xs text-white/80 leading-relaxed">
               {popupData.message}
             </div>
 
-            <div className="space-y-2 mt-4">
-
+            <div className="space-y-2.5">
               {popupData.isUnregistered && (
                 <button
                   type="button"
@@ -739,7 +929,7 @@ export function LoginPage() {
                     setAuthMode('signup');
                     setErrorMsg(null);
                   }}
-                  className="w-full py-3 px-4 bg-[#941329] hover:bg-[#7a0f21] text-white font-bold text-xs rounded-2xl shadow-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full h-[46px] rounded-full bg-white hover:bg-white/95 text-black font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>Create New Account (Sign Up)</span>
                   <ArrowRight className="w-4 h-4" />
@@ -749,10 +939,10 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={() => setShowErrorPopup(false)}
-                className={`w-full py-2.5 px-4 font-bold text-xs rounded-2xl transition-colors cursor-pointer ${
+                className={`w-full h-[46px] rounded-full font-semibold text-xs transition-colors cursor-pointer ${
                   popupData.isUnregistered
-                    ? 'bg-gray-100 hover:bg-gray-200 text-gray-800'
-                    : 'bg-[#941329] hover:bg-[#7a0f21] text-white shadow-md'
+                    ? 'bg-[#242426] hover:bg-[#2d2d30] text-white'
+                    : 'bg-white hover:bg-white/95 text-black'
                 }`}
               >
                 {popupData.isUnregistered ? 'Try Different Email' : 'Try Again'}

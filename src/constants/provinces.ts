@@ -25,7 +25,7 @@ export const SA_PROVINCES: SAProvince[] = [
     code: 'ZN',
     name: 'KwaZulu-Natal',
     fullName: 'KwaZulu-Natal (ZN)',
-    plateExample: 'NUR 18083',
+    plateExample: 'BB 12 CD ZN',
     capital: 'Pietermaritzburg',
     cities: ['Durban', 'Pietermaritzburg', 'Newcastle', 'Richards Bay', 'Umhlanga', 'Pinetown', 'Ballito'],
     searchTerms: ['kwazulu-natal', 'kwazulu natal', 'kwazulu', 'natal', 'kzn', 'zn'],

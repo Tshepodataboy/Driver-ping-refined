@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext.js';
 import {
   ChevronRight,
@@ -19,8 +20,10 @@ import {
   User as UserIcon,
   ShieldCheck,
   Smartphone,
+  PlayCircle,
 } from 'lucide-react';
 import { ProvincialPlate, detectProvinceFromPlate } from '../components/ProvincialPlate.js';
+import { NewAccountOnboarding } from '../components/NewAccountOnboarding.js';
 
 export function ProfileScreen() {
   const {
@@ -28,6 +31,9 @@ export function ProfileScreen() {
     vehicles,
     setDefaultVehicle,
     updateUserPreferences,
+    emergencyContacts,
+    addEmergencyContact,
+    removeEmergencyContact,
     setActiveTab,
     switchAccount,
     signOut,
@@ -42,6 +48,7 @@ export function ProfileScreen() {
   const [showFaqModal, setShowFaqModal] = useState<boolean>(false);
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
   const [showPolicyModal, setShowPolicyModal] = useState<boolean>(false);
+  const [showOnboardingSlides, setShowOnboardingSlides] = useState<boolean>(false);
 
   // Profile Edit State
   const [editName, setEditName] = useState(user?.fullName || '');
@@ -50,13 +57,12 @@ export function ProfileScreen() {
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
   // Contacts State
-  const [contacts, setContacts] = useState<Array<{ id: string; name: string; phone: string; relation: string }>>([
-    { id: 'c1', name: 'Naledi Dlamini', phone: '+27 82 555 0192', relation: 'Spouse' },
-    { id: 'c2', name: 'Jabu Khumalo', phone: '+27 83 444 9821', relation: 'Family Co-Driver' },
-  ]);
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactRelation, setNewContactRelation] = useState('Family');
+  const [isSavingContact, setIsSavingContact] = useState(false);
+  const [deletingContactId, setDeletingContactId] = useState<string | null>(null);
+  const [contactNotice, setContactNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,24 +83,39 @@ export function ProfileScreen() {
     }
   };
 
-  const handleAddContact = (e: React.FormEvent) => {
+  const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newContactName.trim() || !newContactPhone.trim()) return;
-    setContacts([
-      ...contacts,
-      {
-        id: `c_${Date.now()}`,
-        name: newContactName.trim(),
-        phone: newContactPhone.trim(),
-        relation: newContactRelation,
-      },
-    ]);
-    setNewContactName('');
-    setNewContactPhone('');
+    if (!newContactName.trim() || !newContactPhone.trim()) {
+      setContactNotice({ type: 'error', text: 'Please enter both a contact name and phone number or email.' });
+      return;
+    }
+    setIsSavingContact(true);
+    setContactNotice(null);
+    const res = await addEmergencyContact({
+      name: newContactName.trim(),
+      phone: newContactPhone.trim(),
+      relationship: newContactRelation,
+    });
+    setIsSavingContact(false);
+    if (res.success) {
+      setNewContactName('');
+      setNewContactPhone('');
+      setNewContactRelation('Family');
+      setContactNotice({ type: 'success', text: 'Contact saved for accident alerts.' });
+      setTimeout(() => setContactNotice(null), 2500);
+    } else {
+      setContactNotice({ type: 'error', text: res.error || 'Could not save contact.' });
+    }
   };
 
-  const handleRemoveContact = (id: string) => {
-    setContacts(contacts.filter((c) => c.id !== id));
+  const handleRemoveContact = async (id: string) => {
+    setDeletingContactId(id);
+    setContactNotice(null);
+    const res = await removeEmergencyContact(id);
+    setDeletingContactId(null);
+    if (!res.success) {
+      setContactNotice({ type: 'error', text: res.error || 'Could not remove contact.' });
+    }
   };
 
   const faqs = [
@@ -119,11 +140,11 @@ export function ProfileScreen() {
   // If user is not logged in
   if (!user) {
     return (
-      <div className="pb-28 pt-2 px-3 max-w-[420px] mx-auto select-none">
+      <div className="pb-28 pt-3 px-3.5 max-w-[440px] mx-auto select-none">
         {/* Guest Profile Card */}
-        <div className="glass-card rounded-[32px] p-6 crimson-card-shadow text-center space-y-4">
-          <div className="w-16 h-16 rounded-3xl bg-red-50 text-[#B81D39] mx-auto flex items-center justify-center shadow-inner">
-            <UserIcon className="w-8 h-8" />
+        <div className="glass-card rounded-2xl p-6 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#941329] mx-auto flex items-center justify-center">
+            <UserIcon className="w-7 h-7" />
           </div>
           <div>
             <h2 className="text-xl font-black font-display text-gray-950">Guest Session</h2>
@@ -134,7 +155,7 @@ export function ProfileScreen() {
           <button
             type="button"
             onClick={() => setIsAuthModalOpen(true)}
-            className="w-full py-3.5 bg-gradient-to-r from-[#B81D39] via-[#941329] to-[#6B0C1D] hover:opacity-95 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg cursor-pointer"
+            className="w-full py-3.5 bg-[#941329] hover:bg-[#7A0F21] text-white font-bold text-xs uppercase tracking-wider rounded-full cursor-pointer transition-colors"
           >
             Sign In / Register
           </button>
@@ -144,28 +165,25 @@ export function ProfileScreen() {
   }
 
   return (
-    <div className="pb-28 pt-2 px-3 max-w-[420px] mx-auto select-none">
+    <div className="pb-32 pt-3 px-3.5 max-w-[440px] mx-auto select-none">
       <div className="space-y-3">
         {/* 2. USER PROFILE IDENTITY CARD */}
         <button
           type="button"
           onClick={() => setShowProfileModal(true)}
-          className="w-full glass-card rounded-[28px] p-4 crimson-card-shadow flex items-center justify-between text-left transition-all hover:shadow-2xl active:scale-[0.99] cursor-pointer group"
+          className="w-full glass-card rounded-2xl p-4 flex items-center justify-between text-left transition-all active:scale-[0.99] cursor-pointer group"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            {/* Avatar matching app's crimson brand styling */}
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#6B0C1D] via-[#941329] to-[#B81D39] p-0.5 shadow-md shrink-0 flex items-center justify-center">
-              <div className="w-full h-full rounded-[14px] bg-[#941329] flex items-center justify-center text-white font-black text-base font-display">
-                {user.fullName ? user.fullName.charAt(0).toUpperCase() : 'D'}
-              </div>
+            <div className="w-11 h-11 rounded-full bg-[#941329] text-white flex items-center justify-center font-black text-base font-display shrink-0">
+              {user.fullName ? user.fullName.charAt(0).toUpperCase() : 'D'}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h2 className="text-sm font-black font-display text-gray-950 group-hover:text-[#B81D39] transition-colors truncate">
+                <h2 className="text-sm font-black font-display text-gray-950 group-hover:text-[#941329] transition-colors truncate">
                   {user.fullName || 'Registered Driver'}
                 </h2>
-                <span className="text-[9px] bg-red-100 text-[#941329] font-bold px-1.5 py-0.2 rounded shrink-0">
-                  {user.role === 'admin' ? 'Admin' : user.plan === 'paid_owner' ? 'Owner' : 'Driver'}
+                <span className="text-[10px] text-[#941329] font-bold shrink-0">
+                  · {user.role === 'admin' ? 'Admin' : user.plan === 'paid_owner' ? 'Owner' : 'Driver'}
                 </span>
               </div>
               <p className="text-xs text-gray-500 truncate mt-0.5">
@@ -173,508 +191,627 @@ export function ProfileScreen() {
               </p>
             </div>
           </div>
-          <ChevronRight className="w-5 h-5 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all shrink-0" />
+          <ChevronRight className="w-5 h-5 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all shrink-0" />
         </button>
 
         {/* 3. PREFERENCES & CONTACTS */}
-        <div className="glass-card rounded-[28px] p-2 crimson-card-shadow space-y-0.5">
+        <div className="glass-card rounded-2xl divide-y divide-gray-100 overflow-hidden">
           {/* General settings */}
           <button
             type="button"
             onClick={() => setShowGeneralSettings(true)}
-            className="w-full flex items-center justify-between py-2.5 px-3 rounded-2xl hover:bg-gray-50 transition-colors text-left cursor-pointer group"
+            className="w-full flex items-center justify-between py-3.5 px-4 hover:bg-gray-50 transition-colors text-left cursor-pointer group"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#E8E6E2] text-gray-900 border border-black/5 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-                <SlidersHorizontal className="w-5 h-5 stroke-[2]" />
+              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center shrink-0">
+                <SlidersHorizontal className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-              <span className="text-xs font-bold text-gray-900 group-hover:text-[#B81D39] transition-colors">
+              <span className="text-xs font-bold text-gray-900 group-hover:text-[#941329] transition-colors">
                 General settings
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all" />
+            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all" />
           </button>
-
-          <div className="h-px bg-gray-100 mx-3" />
 
           {/* My Contact */}
           <button
             type="button"
             onClick={() => setShowContactsModal(true)}
-            className="w-full flex items-center justify-between py-2.5 px-3 rounded-2xl hover:bg-gray-50 transition-colors text-left cursor-pointer group"
+            className="w-full flex items-center justify-between py-3.5 px-4 hover:bg-gray-50 transition-colors text-left cursor-pointer group"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#E8E6E2] text-gray-900 border border-black/5 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-                <Users className="w-5 h-5 stroke-[2]" />
+              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center shrink-0">
+                <Users className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-              <span className="text-xs font-bold text-gray-900 group-hover:text-[#B81D39] transition-colors">
+              <span className="text-xs font-bold text-gray-900 group-hover:text-[#941329] transition-colors">
                 My Contact
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
-                {contacts.length} saved
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-emerald-700 font-bold tabular-nums">
+                {emergencyContacts.length} saved
               </span>
-              <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all" />
+              <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all" />
             </div>
           </button>
         </div>
 
         {/* 5. SUPPORT & LEGAL POLICIES GROUP */}
-        <div className="glass-card rounded-[28px] p-2 crimson-card-shadow space-y-0.5">
+        <div className="glass-card rounded-2xl divide-y divide-gray-100 overflow-hidden">
           {/* FAQ */}
           <button
             type="button"
             onClick={() => setShowFaqModal(true)}
-            className="w-full flex items-center justify-between py-2.5 px-3 rounded-2xl hover:bg-gray-50 transition-colors text-left cursor-pointer group"
+            className="w-full flex items-center justify-between py-3.5 px-4 hover:bg-gray-50 transition-colors text-left cursor-pointer group"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#E8E6E2] text-gray-900 border border-black/5 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-                <HelpCircle className="w-5 h-5 stroke-[2]" />
+              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center shrink-0">
+                <HelpCircle className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-              <span className="text-xs font-bold text-gray-900 group-hover:text-[#B81D39] transition-colors">
+              <span className="text-xs font-bold text-gray-900 group-hover:text-[#941329] transition-colors">
                 FAQ
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all" />
+            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all" />
           </button>
-
-          <div className="h-px bg-gray-100 mx-3" />
 
           {/* Terms of service */}
           <button
             type="button"
             onClick={() => setShowTermsModal(true)}
-            className="w-full flex items-center justify-between py-2.5 px-3 rounded-2xl hover:bg-gray-50 transition-colors text-left cursor-pointer group"
+            className="w-full flex items-center justify-between py-3.5 px-4 hover:bg-gray-50 transition-colors text-left cursor-pointer group"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#E8E6E2] text-gray-900 border border-black/5 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-                <Info className="w-5 h-5 stroke-[2]" />
+              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center shrink-0">
+                <Info className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-              <span className="text-xs font-bold text-gray-900 group-hover:text-[#B81D39] transition-colors">
+              <span className="text-xs font-bold text-gray-900 group-hover:text-[#941329] transition-colors">
                 Terms of service
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all" />
+            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all" />
           </button>
-
-          <div className="h-px bg-gray-100 mx-3" />
 
           {/* User policy */}
           <button
             type="button"
             onClick={() => setShowPolicyModal(true)}
-            className="w-full flex items-center justify-between py-2.5 px-3 rounded-2xl hover:bg-gray-50 transition-colors text-left cursor-pointer group"
+            className="w-full flex items-center justify-between py-3.5 px-4 hover:bg-gray-50 transition-colors text-left cursor-pointer group"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#E8E6E2] text-gray-900 border border-black/5 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-                <Shield className="w-5 h-5 stroke-[2]" />
+              <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-800 flex items-center justify-center shrink-0">
+                <Shield className="w-4.5 h-4.5 stroke-[2]" />
               </div>
-              <span className="text-xs font-bold text-gray-900 group-hover:text-[#B81D39] transition-colors">
+              <span className="text-xs font-bold text-gray-900 group-hover:text-[#941329] transition-colors">
                 User policy
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#B81D39] group-hover:translate-x-0.5 transition-all" />
+            <ChevronRight className="w-4 h-4 text-gray-400 group-hover:text-[#941329] group-hover:translate-x-0.5 transition-all" />
           </button>
         </div>
 
-        {/* 6. LOG OUT ACTION */}
-        <div className="pt-2">
+        {/* 6. LOG OUT & ONBOARDING SLIDES ACTIONS */}
+        <div className="pt-2 space-y-2.5">
           <button
             type="button"
             onClick={signOut}
-            className="w-full py-4 px-6 glass-card hover:bg-white active:scale-[0.98] text-[#B81D39] font-black text-xs uppercase tracking-wider rounded-full crimson-card-shadow flex items-center justify-center gap-2 transition-all cursor-pointer group shadow-xl"
+            className="w-full py-3.5 px-6 bg-white hover:bg-rose-50 active:scale-[0.98] text-[#941329] font-bold text-xs uppercase tracking-wider rounded-full border border-gray-200 flex items-center justify-center gap-2 transition-all cursor-pointer group"
           >
-            <LogOut className="w-4 h-4 text-[#B81D39] group-hover:-translate-x-0.5 transition-transform" />
+            <LogOut className="w-4 h-4 text-[#941329] group-hover:-translate-x-0.5 transition-transform" />
             <span>Log Out</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowOnboardingSlides(true)}
+            className="w-full py-3.5 px-6 bg-black/25 hover:bg-black/35 active:scale-[0.98] text-white font-bold text-xs uppercase tracking-wider rounded-full border border-white/25 flex items-center justify-center gap-2 transition-all cursor-pointer group"
+          >
+            <PlayCircle className="w-4 h-4 text-white group-hover:scale-105 transition-transform" />
+            <span>View Onboarding Slides</span>
           </button>
         </div>
       </div>
 
+      {showOnboardingSlides &&
+        createPortal(
+          <NewAccountOnboarding onComplete={() => setShowOnboardingSlides(false)} />,
+          document.body
+        )}
+
       {/* ========================================================================= */}
       {/* MODAL 1: USER PROFILE DETAILS & EDIT */}
       {/* ========================================================================= */}
-      {showProfileModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#B81D39] bg-red-50 px-2 py-0.5 rounded-full">
-                  Account Details
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">Profile & ID</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowProfileModal(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {profileNotice && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-2xl flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                <span>{profileNotice}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveProfile} className="space-y-3.5">
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-1">
-                  Full Name / Display Name
-                </label>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full p-3 bg-gray-50 rounded-2xl border border-gray-200 text-xs text-gray-900 font-semibold focus:outline-none focus:border-[#B81D39] focus:bg-white transition-all"
-                  placeholder="e.g. Alex Morgan"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-1">
-                  Call / Mobile Number
-                </label>
-                <input
-                  type="tel"
-                  value={editPhone}
-                  onChange={(e) => setEditPhone(e.target.value)}
-                  className="w-full p-3 bg-gray-50 rounded-2xl border border-gray-200 text-xs text-gray-900 font-mono font-semibold focus:outline-none focus:border-[#B81D39] focus:bg-white transition-all"
-                  placeholder="e.g. +27 82 123 4567"
-                />
-              </div>
-
-              <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100 flex items-center justify-between text-xs">
-                <span className="font-bold text-gray-600">Plan Tier</span>
-                <span className="font-black text-[#B81D39] bg-red-50 px-2.5 py-1 rounded-full uppercase text-[10px]">
-                  {user.plan === 'paid_owner' ? 'Pro Owner' : 'Free Standard'}
-                </span>
-              </div>
-
-              <div className="pt-2 flex gap-2">
+      {showProfileModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowProfileModal(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                    Account Details
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">Profile &amp; ID</h2>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowProfileModal(false)}
-                  className="flex-1 py-3 rounded-2xl bg-gray-100 text-gray-700 text-xs font-bold hover:bg-gray-200 transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close profile details"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingProfile}
-                  className="flex-1 py-3 rounded-2xl bg-[#B81D39] hover:bg-[#9E142C] text-white text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer disabled:opacity-50"
-                >
-                  {isSavingProfile ? 'Saving...' : 'Save Profile'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              {profileNotice && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-2xl flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                  <span>{profileNotice}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveProfile} className="space-y-3.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
+                    Full Name / Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 transition-all"
+                    placeholder="e.g. Alex Morgan"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1.5">
+                    Call / Mobile Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full px-4 py-3 bg-gray-100 border border-gray-200/90 rounded-2xl text-sm font-mono text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15 transition-all"
+                    placeholder="e.g. +27 82 123 4567"
+                  />
+                </div>
+
+                <div className="p-3.5 bg-gray-100 rounded-2xl border border-gray-200/80 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-gray-600">Plan Tier</span>
+                  <span className="font-semibold text-gray-950 uppercase text-[11px]">
+                    {user.plan === 'paid_owner' ? 'Pro Owner' : 'Free Standard'}
+                  </span>
+                </div>
+
+                <div className="pt-2 flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowProfileModal(false)}
+                    className="flex-1 h-[50px] rounded-full bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-900 text-sm font-semibold transition-all active:scale-[0.985] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="flex-1 h-[50px] rounded-full bg-gray-950 hover:bg-black text-white text-sm font-semibold transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingProfile ? 'Saving...' : 'Save Profile'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================================= */}
       {/* MODAL 2: GENERAL SETTINGS & DEFAULT VEHICLE */}
       {/* ========================================================================= */}
-      {showGeneralSettings && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
-                  Preferences
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">General Settings</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGeneralSettings(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Default Vehicle Selection */}
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-black text-gray-950">
-                <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
-                <span>Primary Number Plate</span>
-              </div>
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Select your default vehicle. Other drivers’ observation alerts will prioritize this plate.
-              </p>
-
-              {vehicles.length === 0 ? (
-                <div className="p-4 bg-gray-50 rounded-2xl border border-dashed border-gray-200 text-center">
-                  <p className="text-xs text-gray-500">No vehicles registered yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowGeneralSettings(false);
-                      setActiveTab('vehicles');
-                    }}
-                    className="mt-2 text-xs font-black text-[#B81D39] hover:underline cursor-pointer"
-                  >
-                    + Register a vehicle in Fleet
-                  </button>
+      {showGeneralSettings &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowGeneralSettings(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-600">
+                    Preferences
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">General Settings</h2>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {vehicles.map((v) => {
-                    const isDefault = v.isDefault || (!vehicles.some((x) => x.isDefault) && v.id === vehicles[0].id);
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={async () => {
-                          await setDefaultVehicle(v.id);
-                        }}
-                        className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between text-xs transition-all cursor-pointer ${
-                          isDefault
-                            ? 'bg-amber-50/70 border-amber-300 text-amber-950 font-bold shadow-xs'
-                            : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300 hover:bg-gray-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-24 shrink-0 drop-shadow-xs">
-                            <ProvincialPlate
-                              provinceCode={detectProvinceFromPlate(v.plateDisplay)}
-                              plateText={v.plateDisplay}
-                            />
+                <button
+                  type="button"
+                  onClick={() => setShowGeneralSettings(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close general settings"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Default Vehicle Selection */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-950">
+                  <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                  <span>Primary Number Plate</span>
+                </div>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  Select your default vehicle. Other drivers’ observation alerts will prioritize this plate.
+                </p>
+
+                {vehicles.length === 0 ? (
+                  <div className="p-4 bg-gray-50 rounded-2xl border border-dashed border-gray-300 text-center">
+                    <p className="text-xs text-gray-500">No vehicles registered yet.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowGeneralSettings(false);
+                        setActiveTab('vehicles');
+                      }}
+                      className="mt-2 text-xs font-semibold text-gray-950 hover:underline cursor-pointer"
+                    >
+                      + Register a vehicle in Fleet
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {vehicles.map((v) => {
+                      const isDefault = v.isDefault || (!vehicles.some((x) => x.isDefault) && v.id === vehicles[0].id);
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={async () => {
+                            await setDefaultVehicle(v.id);
+                          }}
+                          className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between text-xs transition-all cursor-pointer ${
+                            isDefault
+                              ? 'bg-amber-50 border-amber-300 text-gray-950 font-semibold'
+                              : 'bg-gray-100 border-gray-200/80 text-gray-800 hover:bg-gray-200/70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-24 shrink-0">
+                              <ProvincialPlate
+                                provinceCode={detectProvinceFromPlate(v.plateDisplay)}
+                                plateText={v.plateDisplay}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-mono font-bold text-xs text-gray-950 truncate">{v.plateDisplay}</div>
+                              <div className="text-[10px] text-gray-500 truncate">{v.make} {v.model}</div>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <div className="font-mono font-bold text-xs text-gray-900 truncate">{v.plateDisplay}</div>
-                            <div className="text-[10px] text-gray-500 truncate">{v.make} {v.model}</div>
-                          </div>
-                        </div>
-                        {isDefault ? (
-                          <span className="text-[10px] bg-amber-100 text-amber-900 font-extrabold px-2 py-0.5 rounded-full shrink-0">
-                            Active
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-[#B81D39] font-bold hover:underline shrink-0">
-                            Set Active ▶
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                          {isDefault ? (
+                            <span className="text-[10px] bg-amber-500 text-white font-bold px-2.5 py-0.5 rounded-full shrink-0">
+                              Active
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-gray-600 font-semibold shrink-0">
+                              Set Active ▶
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Compliance Console Access for Admins & Demo Testers */}
+              {(user.role === 'admin' || isDemoAccount) && (
+                <div className="pt-3 border-t border-gray-200">
+                  <div className="p-3.5 bg-gray-100 rounded-2xl border border-gray-200/80 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-gray-950">Compliance Console</div>
+                      <div className="text-[10px] text-gray-500">Document verifications & security audit</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (user.role !== 'admin' && isDemoAccount) {
+                          await switchAccount('usr_admin_003');
+                        }
+                        setShowGeneralSettings(false);
+                        setActiveTab('admin');
+                      }}
+                      className="px-3.5 py-2 bg-gray-950 hover:bg-black text-white font-semibold text-xs rounded-full cursor-pointer shrink-0"
+                    >
+                      Open Console
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-
-            {/* Compliance Console Access for Admins & Demo Testers */}
-            {(user.role === 'admin' || isDemoAccount) && (
-              <div className="pt-3 border-t border-gray-100">
-                <div className="p-3.5 bg-gray-50 rounded-2xl border border-purple-200 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-black text-purple-950">Compliance Console</div>
-                    <div className="text-[10px] text-gray-500">Document verifications & security audit</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (user.role !== 'admin' && isDemoAccount) {
-                        await switchAccount('usr_admin_003');
-                      }
-                      setShowGeneralSettings(false);
-                      setActiveTab('admin');
-                    }}
-                    className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl shadow-sm cursor-pointer"
-                  >
-                    Open Console
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================================= */}
       {/* MODAL 3: MY CONTACTS / TRUSTED CONTACTS */}
       {/* ========================================================================= */}
-      {showContactsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                  Safety Circle
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">My Emergency Contacts</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowContactsModal(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-500 leading-relaxed">
-              Trusted family members or fleet co-drivers notified if urgent safety violations or road hazards occur.
-            </p>
-
-            <div className="space-y-2">
-              {contacts.map((c) => (
-                <div
-                  key={c.id}
-                  className="p-3 bg-gray-50 rounded-2xl border border-gray-100 flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <div className="font-black text-gray-950">{c.name}</div>
-                    <div className="text-[11px] font-mono text-gray-500 mt-0.5">{c.phone} · {c.relation}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveContact(c.id)}
-                    className="p-1.5 text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+      {showContactsModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowContactsModal(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600">
+                    Safety Circle
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">My Emergency Contacts</h2>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setShowContactsModal(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close contacts modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
-            {/* Add Contact Form */}
-            <form onSubmit={handleAddContact} className="pt-3 border-t border-gray-100 space-y-2.5">
-              <span className="text-xs font-black text-gray-900 block">Add Trusted Contact</span>
-              <input
-                type="text"
-                value={newContactName}
-                onChange={(e) => setNewContactName(e.target.value)}
-                placeholder="Contact Full Name"
-                className="w-full p-2.5 bg-gray-50 rounded-xl border border-gray-200 text-xs text-gray-900 focus:outline-none focus:border-[#B81D39]"
-              />
-              <input
-                type="tel"
-                value={newContactPhone}
-                onChange={(e) => setNewContactPhone(e.target.value)}
-                placeholder="Mobile number (e.g. +27 82 000 0000)"
-                className="w-full p-2.5 bg-gray-50 rounded-xl border border-gray-200 text-xs text-gray-900 font-mono focus:outline-none focus:border-[#B81D39]"
-              />
-              <button
-                type="submit"
-                className="w-full py-2.5 bg-[#B81D39] hover:bg-[#9E142C] text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer"
-              >
-                + Save Emergency Contact
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+              <p className="text-xs text-gray-500 leading-relaxed">
+                Trusted contacts automatically notified alongside the vehicle owner and Emergency Services (112) whenever you report an accident.
+              </p>
+
+              {contactNotice && (
+                <div
+                  className={`p-3 text-xs rounded-2xl border flex items-center gap-2 ${
+                    contactNotice.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{contactNotice.text}</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {emergencyContacts.length === 0 ? (
+                  <div className="p-4 bg-gray-50 rounded-2xl border border-dashed border-gray-300 text-center">
+                    <p className="text-xs font-semibold text-gray-700">No emergency contacts saved yet</p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      Add family members or co-drivers below so they are alerted immediately if you report an accident.
+                    </p>
+                  </div>
+                ) : (
+                  emergencyContacts.map((c) => (
+                    <div
+                      key={c.id}
+                      className="p-3 bg-gray-100 rounded-2xl border border-gray-200/80 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-gray-950 truncate">{c.name}</div>
+                        <div className="text-[11px] font-mono text-gray-500 mt-0.5 truncate">
+                          {c.phone} · {c.relationship}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingContactId === c.id}
+                        onClick={() => void handleRemoveContact(c.id)}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-400 hover:text-red-600 hover:bg-white transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                        aria-label={`Remove ${c.name}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Add Contact Form */}
+              <form onSubmit={handleAddContact} className="pt-3 border-t border-gray-200 space-y-3">
+                <span className="text-xs font-semibold text-gray-800 block">Add Trusted Contact</span>
+                <input
+                  type="text"
+                  value={newContactName}
+                  onChange={(e) => setNewContactName(e.target.value)}
+                  placeholder="Contact Full Name"
+                  maxLength={100}
+                  className="w-full px-4 py-3 bg-gray-100 rounded-2xl border border-gray-200/90 text-sm text-gray-950 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
+                />
+                <input
+                  type="text"
+                  value={newContactPhone}
+                  onChange={(e) => setNewContactPhone(e.target.value)}
+                  placeholder="Mobile number or Driver Ping email (e.g. +27 82 000 0000)"
+                  maxLength={120}
+                  className="w-full px-4 py-3 bg-gray-100 rounded-2xl border border-gray-200/90 text-sm text-gray-950 font-mono placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-950/15"
+                />
+                <div>
+                  <span className="text-[11px] font-semibold text-gray-600 block mb-1.5">
+                    Relationship
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Family', 'Spouse', 'Friend', 'Fleet Co-Driver', 'Other'].map((rel) => (
+                      <button
+                        key={rel}
+                        type="button"
+                        onClick={() => setNewContactRelation(rel)}
+                        className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          newContactRelation === rel
+                            ? 'bg-gray-950 text-white border-gray-950'
+                            : 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200'
+                        }`}
+                      >
+                        {rel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSavingContact}
+                  className="w-full h-[50px] bg-gray-950 hover:bg-black text-white font-semibold text-sm rounded-full transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingContact ? 'Saving Contact...' : '+ Save Emergency Contact'}
+                </button>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================================= */}
       {/* MODAL 5: FAQ */}
       {/* ========================================================================= */}
-      {showFaqModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full">
-                  Help & Guides
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">FAQ</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowFaqModal(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              {faqs.map((f, i) => (
-                <div key={i} className="p-3.5 bg-gray-50 rounded-2xl border border-gray-100 space-y-1">
-                  <h3 className="text-xs font-black text-gray-950">{f.q}</h3>
-                  <p className="text-xs text-gray-600 leading-relaxed">{f.a}</p>
+      {showFaqModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowFaqModal(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                    Help &amp; Guides
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">FAQ</h2>
                 </div>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setShowFaqModal(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close FAQ"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {faqs.map((f, i) => (
+                  <div key={i} className="p-3.5 bg-gray-100 rounded-2xl border border-gray-200/80 space-y-1">
+                    <h3 className="text-xs font-semibold text-gray-950">{f.q}</h3>
+                    <p className="text-xs text-gray-600 leading-relaxed">{f.a}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================================= */}
       {/* MODAL 6: TERMS OF SERVICE */}
       {/* ========================================================================= */}
-      {showTermsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full">
-                  Legal
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">Terms of Service</h2>
+      {showTermsModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowTermsModal(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                    Legal
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">Terms of Service</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTermsModal(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close terms of service"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowTermsModal(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="text-xs text-gray-600 space-y-3 leading-relaxed">
-              <p>
-                <strong className="text-gray-900">1. South African Road Safety Compliance:</strong> Driver Ping provides peer-to-peer notification to encourage civil road behavior and vehicle safety under RSA road traffic guidelines.
-              </p>
-              <p>
-                <strong className="text-gray-900">2. Zero Abuse & Harassment:</strong> Driver Ping strictly forbids targeted harassment, abusive messaging, or false reporting. Repeated abuse results in immediate suspension and blacklisting.
-              </p>
-              <p>
-                <strong className="text-gray-900">3. Rate Limiting:</strong> Submissions are rate-limited to avoid spam. Each plate observation undergoes verification against South African provincial formatting.
-              </p>
+              <div className="text-xs text-gray-600 space-y-3 leading-relaxed">
+                <p>
+                  <strong className="text-gray-950">1. South African Road Safety Compliance:</strong> Driver Ping provides peer-to-peer notification to encourage civil road behavior and vehicle safety under RSA road traffic guidelines.
+                </p>
+                <p>
+                  <strong className="text-gray-950">2. Zero Abuse & Harassment:</strong> Driver Ping strictly forbids targeted harassment, abusive messaging, or false reporting. Repeated abuse results in immediate suspension and blacklisting.
+                </p>
+                <p>
+                  <strong className="text-gray-950">3. Rate Limiting:</strong> Submissions are rate-limited to avoid spam. Each plate observation undergoes verification against South African provincial formatting.
+                </p>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================================= */}
       {/* MODAL 7: USER POLICY (PRIVACY BY DESIGN & POPIA) */}
       {/* ========================================================================= */}
-      {showPolicyModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="glass-modal text-gray-950 rounded-[32px] w-full max-w-[390px] p-6 crimson-card-shadow space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-[#B81D39] bg-red-50 px-2 py-0.5 rounded-full">
-                  Privacy Guarantee
-                </span>
-                <h2 className="text-lg font-black font-display text-gray-950 mt-1">User Policy & Privacy</h2>
+      {showPolicyModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={() => setShowPolicyModal(false)}
+          >
+            <div
+              className="w-full max-w-[420px] bg-white border border-gray-200/90 text-gray-950 rounded-t-[30px] sm:rounded-[30px] p-6 pb-8 sm:pb-6 shadow-2xl relative space-y-4 max-h-[88dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600">
+                    Privacy Guarantee
+                  </span>
+                  <h2 className="text-xl font-bold font-display text-gray-950 mt-0.5">User Policy & Privacy</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPolicyModal(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-gray-500 hover:text-gray-950 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close user policy"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowPolicyModal(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="text-xs text-gray-600 space-y-3 leading-relaxed">
-              <p>
-                <strong className="text-gray-900">Protection of Personal Information Act (POPIA):</strong>
-              </p>
-              <ul className="list-disc pl-4 space-y-2 text-gray-600">
-                <li><strong className="text-gray-900">No Public Plate Directory:</strong> We do not expose a searchable directory of registered owners or plate numbers.</li>
-                <li><strong className="text-gray-900">Two-Sided Masking:</strong> Reporters never receive the recipient’s telephone number or identity, and recipients never receive the reporter’s details.</li>
-                <li><strong className="text-gray-900">Minimal Data Retention:</strong> Incident observations are stored strictly for recipient notification and safety audit trails.</li>
-              </ul>
+              <div className="text-xs text-gray-600 space-y-3 leading-relaxed">
+                <p>
+                  <strong className="text-gray-950">Protection of Personal Information Act (POPIA):</strong>
+                </p>
+                <ul className="list-disc pl-4 space-y-2 text-gray-600">
+                  <li><strong className="text-gray-950">No Public Plate Directory:</strong> We do not expose a searchable directory of registered owners or plate numbers.</li>
+                  <li><strong className="text-gray-950">Two-Sided Masking:</strong> Reporters never receive the recipient’s telephone number or identity, and recipients never receive the reporter’s details.</li>
+                  <li><strong className="text-gray-950">Minimal Data Retention:</strong> Incident observations are stored strictly for recipient notification and safety audit trails.</li>
+                </ul>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

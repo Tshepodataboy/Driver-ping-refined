@@ -11,9 +11,38 @@ import { db } from './src/server/db.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function parseCliFlag(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === flag && args[i + 1]) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  app.disable('x-powered-by');
+  const isProd = process.env.NODE_ENV === 'production';
+  const cliPort = Number(parseCliFlag('--port') || parseCliFlag('-p'));
+  const PORT =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : isProd
+        ? Number(process.env.PORT) || 3000
+        : 3000;
+  const HOST = parseCliFlag('--host') || '0.0.0.0';
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
@@ -60,7 +89,6 @@ async function startServer() {
     }
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(__dirname, 'dist');
   const distIndex = path.resolve(distPath, 'index.html');
 
@@ -105,8 +133,8 @@ async function startServer() {
   }
 
   // Bind to port immediately so health checks and dev server probes pass without delay
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Driver Ping server listening on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Driver Ping server listening on http://${HOST}:${PORT}`);
   });
 
   // Non-blocking database initialization in background

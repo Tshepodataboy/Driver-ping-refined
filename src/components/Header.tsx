@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext.js';
-import { Bell, FileText } from 'lucide-react';
-import { DraftsModal } from './DraftsModal.js';
+import { Bell, ChevronLeft, FileText } from 'lucide-react';
 import { loadDrafts } from '../utils/reportDrafts.js';
 
 export function Header() {
@@ -13,10 +11,9 @@ export function Header() {
     setActiveTab,
   } = useApp();
 
-  const [draftsOpen, setDraftsOpen] = useState(false);
   const [draftCount, setDraftCount] = useState<number>(() => loadDrafts().length);
 
-  // Keep the drafts badge in sync with navigation, the drafts panel, and draft saves.
+  // Keep the drafts badge in sync with navigation and draft saves.
   useEffect(() => {
     const syncCount = () => setDraftCount(loadDrafts().length);
     syncCount();
@@ -26,13 +23,41 @@ export function Header() {
       window.removeEventListener('driver-ping-drafts-changed', syncCount);
       window.removeEventListener('storage', syncCount);
     };
-  }, [activeTab, draftsOpen]);
+  }, [activeTab]);
+
+  const subPageTitle =
+    activeTab === 'report'
+      ? 'Report Vehicle'
+      : activeTab === 'alerts'
+        ? 'Alerts'
+        : activeTab === 'drafts'
+          ? 'Saved Drafts'
+          : activeTab === 'settings'
+            ? 'Settings'
+            : activeTab === 'admin'
+              ? 'Compliance'
+              : null;
 
   return (
-    <>
-      <header className="sticky top-0 z-40 w-full shrink-0 bg-[#941329]/90 border-b border-white/10 text-white transition-colors">
-        <div className="max-w-[420px] mx-auto px-4 h-14 flex items-center justify-between">
-          {/* Brand Zone */}
+    <header className="sticky top-0 z-40 w-full shrink-0 bg-[#941329] border-b border-white/10 text-white transition-colors shadow-xs">
+      <div className="max-w-[440px] mx-auto px-4 h-14 flex items-center justify-between gap-3">
+        {/* Left Zone: Back Link on Sub-screens or Compact Brand Mark */}
+        {subPageTitle ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setActiveTab(previousTab && previousTab !== activeTab ? previousTab : 'home');
+            }}
+            className="flex items-center gap-1.5 text-left focus:outline-none cursor-pointer min-h-[40px] pr-2 text-white/95 hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <ChevronLeft className="w-5 h-5 stroke-[2.4]" />
+            <span className="font-semibold text-sm font-display tracking-tight">
+              {subPageTitle}
+            </span>
+          </button>
+        ) : (
           <button
             type="button"
             onClick={(e) => {
@@ -40,87 +65,78 @@ export function Header() {
               e.stopPropagation();
               setActiveTab('home');
             }}
-            className="flex items-center gap-2 text-left group focus:outline-none cursor-pointer"
+            className="flex items-center gap-2.5 text-left group focus:outline-none cursor-pointer whitespace-nowrap shrink-0"
           >
-            <div className="w-8 h-8 rounded-xl bg-white border border-white/90 flex items-center justify-center shadow-md transition-transform group-hover:scale-105 p-1">
+            <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center shadow-xs p-1 transition-transform group-hover:scale-105">
               <img
                 src="https://res.cloudinary.com/dwd83begj/image/upload/v1792686945/logo_icon-removebg-preview_e6k6ne.png"
                 alt="Driver Ping Logo"
                 className="w-full h-full object-contain"
               />
             </div>
-            <div className="flex flex-col">
-              <span className="font-black text-base tracking-tight font-display text-white uppercase leading-none">
-                Driver Ping
+            <span className="font-bold text-base tracking-tight font-display text-white whitespace-nowrap">
+              Driver Ping
+            </span>
+          </button>
+        )}
+
+        {/* Right Controls: Drafts and Alerts */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (activeTab === 'drafts') {
+                setActiveTab(previousTab === 'drafts' ? 'home' : previousTab || 'home');
+              } else {
+                setActiveTab('drafts');
+              }
+            }}
+            className={`relative w-9 h-9 rounded-full transition-colors focus:outline-none border cursor-pointer flex items-center justify-center active:scale-95 ${
+              activeTab === 'drafts'
+                ? 'bg-white text-[#941329] border-white shadow-sm'
+                : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+            }`}
+            title={activeTab === 'drafts' ? 'Back' : 'Saved report drafts'}
+            aria-label={activeTab === 'drafts' ? 'Back' : `Saved report drafts${draftCount > 0 ? ` (${draftCount})` : ''}`}
+          >
+            <FileText className="w-4 h-4" />
+            {draftCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-white text-[#941329] rounded-full text-[9px] font-black flex items-center justify-center shadow-xs border border-[#941329] tabular-nums">
+                {draftCount > 9 ? '9+' : draftCount}
               </span>
-              <span className="text-[9px] text-white/60 tracking-wider font-semibold uppercase">
-                South Africa · RSA
-              </span>
-            </div>
+            )}
           </button>
 
-          {/* Right controls */}
-          <div className="flex items-center gap-2">
-            {/* Saved report drafts (icon only) */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setDraftsOpen(true);
-              }}
-              className="relative p-2 rounded-full transition-all focus:outline-none border cursor-pointer bg-white/15 hover:bg-white/25 text-white border-white/15 flex items-center justify-center active:scale-95"
-              title="Saved report drafts"
-              aria-label={`Saved report drafts${draftCount > 0 ? ` (${draftCount})` : ''}`}
-            >
-              <FileText className="w-4 h-4" />
-              {draftCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 bg-white text-[#941329] rounded-full text-[9px] font-black flex items-center justify-center shadow-md border border-[#941329]">
-                  {draftCount > 9 ? '9+' : draftCount}
-                </span>
-              )}
-            </button>
-
-            {/* Alerts Bell (Alerts on Header only) */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (activeTab === 'alerts') {
-                  setActiveTab(previousTab === 'alerts' ? 'home' : previousTab || 'home');
-                } else {
-                  setActiveTab('alerts');
-                }
-              }}
-              className={`relative p-2 rounded-full transition-all focus:outline-none border cursor-pointer ${
-                activeTab === 'alerts'
-                  ? 'bg-white text-[#941329] border-white shadow-md'
-                  : 'bg-white/15 hover:bg-white/25 text-white border-white/15'
-              }`}
-              title={activeTab === 'alerts' ? 'Back' : 'Alerts - Notifications and reports'}
-              aria-label={activeTab === 'alerts' ? 'Back' : 'View alerts'}
-            >
-              <Bell className="w-4 h-4" />
-              {unreadAlertsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 bg-white text-[#941329] rounded-full text-[9px] font-black flex items-center justify-center shadow-md border border-[#941329] animate-pulse">
-                  {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
-                </span>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (activeTab === 'alerts') {
+                setActiveTab(previousTab === 'alerts' ? 'home' : previousTab || 'home');
+              } else {
+                setActiveTab('alerts');
+              }
+            }}
+            className={`relative w-9 h-9 rounded-full transition-colors focus:outline-none border cursor-pointer flex items-center justify-center active:scale-95 ${
+              activeTab === 'alerts'
+                ? 'bg-white text-[#941329] border-white shadow-sm'
+                : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+            }`}
+            title={activeTab === 'alerts' ? 'Back' : 'Alerts - Notifications and reports'}
+            aria-label={activeTab === 'alerts' ? 'Back' : 'View alerts'}
+          >
+            <Bell className="w-4 h-4" />
+            {unreadAlertsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-white text-[#941329] rounded-full text-[9px] font-black flex items-center justify-center shadow-xs border border-[#941329] tabular-nums">
+                {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+              </span>
+            )}
+          </button>
         </div>
-      </header>
-
-      {draftsOpen &&
-        createPortal(
-          <DraftsModal
-            open={draftsOpen}
-            onClose={() => setDraftsOpen(false)}
-            onChange={() => setDraftCount(loadDrafts().length)}
-          />,
-          document.body
-        )}
-    </>
+      </div>
+    </header>
   );
 }

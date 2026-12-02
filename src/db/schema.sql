@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS reports (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     idempotency_key VARCHAR(100) UNIQUE,
     plate_normalized VARCHAR(20) NOT NULL,
-    category VARCHAR(30) NOT NULL CHECK (category IN ('vehicle_condition', 'driver_behaviour', 'road_violation')),
+    category VARCHAR(30) NOT NULL CHECK (category IN ('vehicle_condition', 'driver_behaviour', 'road_violation', 'emergency')),
     issue_code VARCHAR(50) NOT NULL,
     issue_title VARCHAR(150) NOT NULL,
     custom_note TEXT,
@@ -157,7 +157,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
 
 -- 10. SYSTEM CONFIG TABLE
--- Stores application environment metadata, Google Cloud Project ID, Google Cloud Project Number, and Gemini API keys in Supabase
+-- Stores non-secret application environment metadata and Google Cloud project identifiers
 CREATE TABLE IF NOT EXISTS system_config (
     key_name VARCHAR(100) PRIMARY KEY,
     key_value TEXT NOT NULL,
@@ -200,6 +200,36 @@ CREATE TABLE IF NOT EXISTS map_hazard_votes (
     PRIMARY KEY (hazard_id, voter_key)
 );
 
+-- 11b. PERSONAL EMERGENCY CONTACTS ("My Contact" safety circle per user)
+CREATE TABLE IF NOT EXISTS emergency_contacts (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    phone VARCHAR(255) NOT NULL,
+    relationship VARCHAR(50) NOT NULL DEFAULT 'Family',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_emergency_contacts_user ON emergency_contacts(user_id);
+
+-- 11c. ACCIDENT DISPATCHES TABLE
+-- Tracks accident notifications dispatched to Vehicle Owner, My Contacts, and Emergency Services
+CREATE TABLE IF NOT EXISTS accident_dispatches (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    source_type VARCHAR(20) NOT NULL CHECK (source_type IN ('report', 'map_hazard')),
+    source_id TEXT NOT NULL,
+    reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    plate_normalized VARCHAR(20),
+    recipient_group VARCHAR(30) NOT NULL CHECK (recipient_group IN ('owner', 'my_contacts', 'emergency')),
+    recipient_label VARCHAR(150) NOT NULL,
+    recipient_target VARCHAR(255),
+    channel VARCHAR(30) NOT NULL,
+    status VARCHAR(30) NOT NULL,
+    details_json JSONB,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_accident_dispatches_source ON accident_dispatches(source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_accident_dispatches_reporter ON accident_dispatches(reporter_id);
+
 -- 12. SUPABASE ROW LEVEL SECURITY (RLS) & REPORTER PRIVACY HARDENING
 -- Ensures private tables, reporter_id columns, and deletions are strictly protected even via direct Supabase PostgREST access.
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
@@ -214,6 +244,8 @@ ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE system_config ENABLE ROW LEVEL SECURITY;
 ALTER TABLE map_hazards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE map_hazard_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE emergency_contacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE accident_dispatches ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
@@ -221,7 +253,9 @@ BEGIN
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     REVOKE ALL ON TABLE users, otps, vehicles, vehicle_drivers, trusted_contacts,
       ownership_verifications, reports, delivery_logs, audit_logs, system_config,
-      map_hazards, map_hazard_votes FROM anon, authenticated;
+      map_hazards, map_hazard_votes, emergency_contacts, accident_dispatches FROM anon, authenticated;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
 
     -- Allow authenticated creators to filter by id for DELETE while keeping reporter_id strictly hidden
     GRANT SELECT (id) ON TABLE map_hazards TO authenticated;
@@ -235,7 +269,11 @@ BEGIN
       ON map_hazards
       FOR INSERT
       TO authenticated
-      WITH CHECK (reporter_id IS NOT NULL AND reporter_id = auth.uid()::text);
+      WITH CHECK (
+        reporter_id IS NOT NULL
+        AND reporter_id = auth.uid()::text
+        AND char_length(trim(title)) >= 2
+      );
 
     DROP POLICY IF EXISTS map_hazards_delete_own_reporter ON map_hazards;
     CREATE POLICY map_hazards_delete_own_reporter
